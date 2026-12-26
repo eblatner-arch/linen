@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     est_minutes INTEGER DEFAULT 15,
     owner TEXT NOT NULL DEFAULT 'primary' CHECK(owner IN ('primary','partner','shared')),
     due_date TEXT,
+    recurrence_json TEXT,
     sort_order INTEGER NOT NULL DEFAULT 0,
     completed_at TEXT,
     created_at TEXT NOT NULL,
@@ -57,6 +58,7 @@ CREATE TABLE IF NOT EXISTS chores (
     last_completed_at TEXT,
     last_completed_by TEXT,
     next_due_date TEXT,
+    recurrence_json TEXT,
     is_top3 INTEGER NOT NULL DEFAULT 0,
     is_active INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL,
@@ -177,12 +179,20 @@ def init_db() -> None:
     with get_conn() as conn:
         conn.executescript(SCHEMA_SQL)
 
-        # Forward-compatible migration for existing SQLite databases
+        # Forward-compatible migrations for existing SQLite databases
+        task_cols = {
+            row["name"] for row in conn.execute("PRAGMA table_info(tasks)").fetchall()
+        }
+        if "recurrence_json" not in task_cols:
+            conn.execute("ALTER TABLE tasks ADD COLUMN recurrence_json TEXT")
+
         chore_cols = {
             row["name"] for row in conn.execute("PRAGMA table_info(chores)").fetchall()
         }
         if "is_top3" not in chore_cols:
             conn.execute("ALTER TABLE chores ADD COLUMN is_top3 INTEGER NOT NULL DEFAULT 0")
+        if "recurrence_json" not in chore_cols:
+            conn.execute("ALTER TABLE chores ADD COLUMN recurrence_json TEXT")
 
         runtime = get_runtime_options()
         defaults = {

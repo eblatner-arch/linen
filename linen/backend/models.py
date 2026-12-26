@@ -9,8 +9,29 @@ TaskStatus = Literal["today", "inbox", "someday", "done"]
 EnergyLevel = Literal["low", "medium", "high"]
 OwnerScope = Literal["primary", "partner", "shared"]
 CadenceType = Literal["after_completion", "fixed_weekdays"]
+RecurrenceMode = Literal[
+    "after_completion",
+    "fixed_interval",
+    "fixed_weekdays",
+    "monthly_day",
+    "monthly_nth_weekday",
+    "yearly_date",
+]
+RecurrenceUnit = Literal["days", "weeks", "months", "years"]
 RoutineTime = Literal["morning", "afternoon", "evening", "weekly", "anytime"]
 ListAccent = Literal["fig", "sage", "honey", "clay", "chambray"]
+
+
+class RecurrenceSpec(BaseModel):
+    mode: RecurrenceMode = "after_completion"
+    interval: int | None = Field(default=1, ge=1, le=365)
+    unit: RecurrenceUnit | None = "days"
+    weekdays: list[int] | None = None
+    day_of_month: int | None = Field(default=1, ge=-1, le=31)
+    nth: int | None = Field(default=1, ge=-1, le=4)
+    weekday: int | None = Field(default=0, ge=0, le=6)
+    month: int | None = Field(default=1, ge=1, le=12)
+    day: int | None = Field(default=1, ge=1, le=31)
 
 
 class TaskCreate(BaseModel):
@@ -22,6 +43,7 @@ class TaskCreate(BaseModel):
     est_minutes: int | None = Field(default=15, ge=1, le=480)
     owner: OwnerScope = "primary"
     due_date: str | None = None
+    recurrence: RecurrenceSpec | None = None
     subtasks: list[str] = Field(default_factory=list)
 
 
@@ -34,6 +56,8 @@ class TaskPatch(BaseModel):
     est_minutes: int | None = Field(default=None, ge=1, le=480)
     owner: OwnerScope | None = None
     due_date: str | None = None
+    recurrence: RecurrenceSpec | None = None
+    clear_recurrence: bool = False
     sort_order: int | None = None
 
 
@@ -48,6 +72,7 @@ class PromoteChoreRequest(BaseModel):
     cadence_type: CadenceType = "after_completion"
     interval_days: int = Field(default=7, ge=1, le=365)
     weekdays: list[int] = Field(default_factory=list)
+    recurrence: RecurrenceSpec | None = None
     owner: OwnerScope | None = None
 
 
@@ -73,6 +98,8 @@ class ChoreCreate(BaseModel):
     cadence_type: CadenceType = "after_completion"
     interval_days: int = Field(default=7, ge=1, le=365)
     weekdays: list[int] = Field(default_factory=list)
+    recurrence: RecurrenceSpec | None = None
+    next_due_date: str | None = None
     energy: EnergyLevel = "low"
     est_minutes: int | None = Field(default=10, ge=1, le=480)
     owner: OwnerScope = "shared"
@@ -85,6 +112,8 @@ class ChorePatch(BaseModel):
     cadence_type: CadenceType | None = None
     interval_days: int | None = Field(default=None, ge=1, le=365)
     weekdays: list[int] | None = None
+    recurrence: RecurrenceSpec | None = None
+    next_due_date: str | None = None
     energy: EnergyLevel | None = None
     est_minutes: int | None = Field(default=None, ge=1, le=480)
     owner: OwnerScope | None = None

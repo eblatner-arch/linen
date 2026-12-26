@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Bell, CalendarArrowUp, Check, Plus, Send, Star, Timer, Trash2, X } from 'lucide-react';
 import { SheetModal, ConfirmModal } from './SheetModal.jsx';
+import RecurrencePicker from './RecurrencePicker.jsx';
 
 export default function TaskInspector({
   open,
@@ -28,6 +29,8 @@ export default function TaskInspector({
   const [energy, setEnergy] = useState('medium');
   const [estMinutes, setEstMinutes] = useState(15);
   const [owner, setOwner] = useState('primary');
+  const [dueDate, setDueDate] = useState('');
+  const [recurrence, setRecurrence] = useState(null);
   const [newSub, setNewSub] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [nudgeOpen, setNudgeOpen] = useState(false);
@@ -47,6 +50,8 @@ export default function TaskInspector({
       setEnergy('medium');
       setEstMinutes(15);
       setOwner('primary');
+      setDueDate('');
+      setRecurrence(null);
     } else {
       setTitle(task.title || '');
       setNotes(task.notes || '');
@@ -55,6 +60,8 @@ export default function TaskInspector({
       setEnergy(task.energy || 'medium');
       setEstMinutes(task.est_minutes || 15);
       setOwner(task.owner || 'primary');
+      setDueDate(task.due_date || '');
+      setRecurrence(task.recurrence || null);
     }
     setNewSub('');
     setConfirmDelete(false);
@@ -75,6 +82,8 @@ export default function TaskInspector({
       energy,
       est_minutes: Number(estMinutes) || 15,
       owner,
+      ...(dueDate ? { due_date: dueDate } : {}),
+      ...(recurrence ? { recurrence } : !isCreate ? { clear_recurrence: true } : {}),
     };
     if (isCreate) {
       onCreate(payload);
@@ -164,23 +173,13 @@ export default function TaskInspector({
 
           <div className="field-row">
             <div className="field">
-              <label className="field-label">Energy</label>
-              <div className="pill-rail">
-                {[
-                  { id: 'low', label: 'Low', cls: 'sage' },
-                  { id: 'medium', label: 'Steady', cls: 'honey' },
-                  { id: 'high', label: 'Focus', cls: 'clay' },
-                ].map((e) => (
-                  <button
-                    key={e.id}
-                    type="button"
-                    className={`filter-pill ${energy === e.id ? `active ${e.cls}` : ''}`}
-                    onClick={() => setEnergy(e.id)}
-                  >
-                    {e.label}
-                  </button>
-                ))}
-              </div>
+              <label className="field-label">Due date</label>
+              <input
+                type="date"
+                className="input"
+                value={dueDate}
+                onChange={(e) => setDueDate(e.target.value)}
+              />
             </div>
             <div className="field">
               <label className="field-label">Time estimate</label>
@@ -197,6 +196,28 @@ export default function TaskInspector({
               </select>
             </div>
           </div>
+
+          <div className="field">
+            <label className="field-label">Energy</label>
+            <div className="pill-rail">
+              {[
+                { id: 'low', label: 'Low', cls: 'sage' },
+                { id: 'medium', label: 'Steady', cls: 'honey' },
+                { id: 'high', label: 'Focus', cls: 'clay' },
+              ].map((e) => (
+                <button
+                  key={e.id}
+                  type="button"
+                  className={`filter-pill ${energy === e.id ? `active ${e.cls}` : ''}`}
+                  onClick={() => setEnergy(e.id)}
+                >
+                  {e.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <RecurrencePicker value={recurrence} onChange={setRecurrence} allowNone />
 
           {status === 'today' && (
             <div className="field">

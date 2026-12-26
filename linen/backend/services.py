@@ -15,6 +15,12 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
 from .config import get_supervisor_token, get_tz
+from .recurrence import (
+    compute_next_occurrence,
+    estimate_cycle_days,
+    format_recurrence_label,
+    normalize_recurrence,
+)
 
 WEEKDAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 
@@ -92,24 +98,34 @@ def enrich_chore(row: sqlite3.Row | dict[str, Any], tz_name: str) -> dict[str, A
     cadence_type = data.get("cadence_type") or "after_completion"
     interval_days = max(1, int(data.get("interval_days") or 7))
 
+    raw_rec = None
+    if data.get("recurrence_json"):
+        try:
+            raw_rec = json.loads(data["recurrence_json"])
+        except (ValueError, TypeError):
+            raw_rec = None
+    rec = normalize_recurrence(
+        raw_rec,
+        fallback_cadence_type=cadence_type,
+        fallback_interval_days=interval_days,
+        fallback_weekdays=weekdays,
+    )
+    data["recurrence"] = rec
+
     last_date = _parse_iso_date(data.get("last_completed_at"), tz_name)
     stored_next = _parse_iso_date(data.get("next_due_date"), tz_name)
 
     if stored_next is not None:
         due = stored_next
     elif last_date is not None:
-        due = compute_next_due_date(cadence_type, interval_days, weekdays, last_date)
+        due = compute_next_occurrence(rec, last_date, inclusive=False)
     else:
         # Never completed yet: treat as gently ready to start
         due = today
 
     days_since_done = (today - last_date).days if last_date is not None else None
     days_until_due = (due - today).days
-
-    if cadence_type == "fixed_weekdays" and weekdays:
-        cycle_len = max(1, _typical_weekday_gap(weekdays))
-    else:
-        cycle_len = interval_days
+    cycle_len = estimate_cycle_days(rec)
 
     if last_date is None and stored_next is None:
         freshness_pct = 0
@@ -136,23 +152,13 @@ def enrich_chore(row: sqlite3.Row | dict[str, Any], tz_name: str) -> dict[str, A
         freshness_state = "fresh"
         status_label = f"Fresh · {days_until_due}d left"
 
-    if cadence_type == "fixed_weekdays" and weekdays:
-        day_list = ", ".join(WEEKDAY_NAMES[d] for d in weekdays)
-        cadence_label = f"Every {day_list}"
-    else:
-        cadence_label = (
-            "Daily · resets when done"
-            if interval_days == 1
-            else f"Every {interval_days}d · resets when done"
-        )
-
     data["next_due_date"] = due.isoformat()
     data["days_since_done"] = days_since_done
     data["days_until_due"] = days_until_due
     data["freshness_pct"] = freshness_pct
     data["freshness_state"] = freshness_state
     data["status_label"] = status_label
-    data["cadence_label"] = cadence_label
+    data["cadence_label"] = format_recurrence_label(rec)
     data["is_top3"] = bool(data.get("is_top3"))
     return data
 
@@ -196,6 +202,15 @@ def fetch_tasks(conn: sqlite3.Connection, status: str | None = None, owner: str 
         item = dict(r)
         item["is_top3"] = bool(item["is_top3"])
         item["is_sample"] = bool(item["is_sample"])
+        raw_rec = None
+        if item.get("recurrence_json"):
+            try:
+                raw_rec = json.loads(item["recurrence_json"])
+            except (ValueError, TypeError):
+                raw_rec = None
+        rec = normalize_recurrence(raw_rec) if raw_rec else None
+        item["recurrence"] = rec
+        item["recurrence_label"] = format_recurrence_label(rec) if rec else ""
         subs_list = sub_map.get(item["id"], [])
         for s in subs_list:
             s["is_done"] = bool(s["is_done"])
@@ -337,7 +352,11 @@ def build_bootstrap(
         for t in tasks
         if t["status"] == "done" and (t.get("completed_at") or "")[:10] == today_str
     ]
-    today_open = [t for t in tasks if t["status"] == "today"]
+    today_open = [
+        t
+        for t in tasks
+        if t["status"] == "today" and (not t.get("due_date") or t["due_date"] <= today_str)
+    ]
     ready_chores = [c for c in chores if c["freshness_state"] == "ready"]
 
     return {
@@ -372,7 +391,10 @@ def pick_one_suggestion(
     exclude = exclude_keys or set()
     candidates: list[tuple[int, dict[str, Any]]] = []
 
+    today_str = local_today(tz_name).isoformat()
     for t in fetch_tasks(conn, status="today"):
+        if t.get("due_date") and t["due_date"] > today_str:
+            continue
         if owner and owner != "all" and t["owner"] != owner:
             continue
         if energy and energy != "all" and t["energy"] != energy:

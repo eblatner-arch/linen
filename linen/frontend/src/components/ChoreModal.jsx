@@ -1,18 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { Bell, Send, Trash2 } from 'lucide-react';
 import { ConfirmModal, SheetModal } from './SheetModal.jsx';
-
-const WEEKDAYS = [
-  { id: 0, label: 'M', full: 'Mon' },
-  { id: 1, label: 'T', full: 'Tue' },
-  { id: 2, label: 'W', full: 'Wed' },
-  { id: 3, label: 'T', full: 'Thu' },
-  { id: 4, label: 'F', full: 'Fri' },
-  { id: 5, label: 'S', full: 'Sat' },
-  { id: 6, label: 'S', full: 'Sun' },
-];
+import RecurrencePicker from './RecurrencePicker.jsx';
 
 const SUGGESTED_ROOMS = ['Kitchen', 'Living', 'Bedroom', 'Bath', 'Laundry', 'Entry', 'General'];
+const DEFAULT_RECURRENCE = { mode: 'after_completion', interval: 7, unit: 'days' };
 
 export default function ChoreModal({
   open,
@@ -29,9 +21,8 @@ export default function ChoreModal({
   const [title, setTitle] = useState('');
   const [room, setRoom] = useState('Kitchen');
   const [notes, setNotes] = useState('');
-  const [cadenceType, setCadenceType] = useState('after_completion');
-  const [intervalDays, setIntervalDays] = useState(7);
-  const [weekdays, setWeekdays] = useState([1, 4]);
+  const [recurrence, setRecurrence] = useState(DEFAULT_RECURRENCE);
+  const [nextDueDate, setNextDueDate] = useState('');
   const [energy, setEnergy] = useState('low');
   const [estMinutes, setEstMinutes] = useState(10);
   const [owner, setOwner] = useState('shared');
@@ -49,9 +40,8 @@ export default function ChoreModal({
       setTitle(chore.title || '');
       setRoom(chore.room || 'General');
       setNotes(chore.notes || '');
-      setCadenceType(chore.cadence_type || 'after_completion');
-      setIntervalDays(chore.interval_days || 7);
-      setWeekdays(Array.isArray(chore.weekdays) && chore.weekdays.length ? chore.weekdays : [1, 4]);
+      setRecurrence(chore.recurrence || DEFAULT_RECURRENCE);
+      setNextDueDate(chore.next_due_date || '');
       setEnergy(chore.energy || 'low');
       setEstMinutes(chore.est_minutes || 10);
       setOwner(chore.owner || 'shared');
@@ -59,9 +49,8 @@ export default function ChoreModal({
       setTitle('');
       setRoom('Kitchen');
       setNotes('');
-      setCadenceType('after_completion');
-      setIntervalDays(7);
-      setWeekdays([1, 4]);
+      setRecurrence(DEFAULT_RECURRENCE);
+      setNextDueDate('');
       setEnergy('low');
       setEstMinutes(10);
       setOwner('shared');
@@ -72,12 +61,6 @@ export default function ChoreModal({
     setNudgeMsg(chore ? `Whenever you have a minute: ${chore.title}` : '');
   }, [open, chore, currentUser?.member]);
 
-  const toggleDay = (d) => {
-    setWeekdays((prev) =>
-      prev.includes(d) ? prev.filter((x) => x !== d) : [...prev, d].sort((a, b) => a - b)
-    );
-  };
-
   const handleSave = (e) => {
     e?.preventDefault();
     if (!title.trim()) return;
@@ -85,9 +68,8 @@ export default function ChoreModal({
       title: title.trim(),
       room: room.trim() || 'General',
       notes: notes.trim(),
-      cadence_type: cadenceType,
-      interval_days: Math.max(1, Number(intervalDays) || 7),
-      weekdays: cadenceType === 'fixed_weekdays' ? (weekdays.length ? weekdays : [0]) : [],
+      recurrence,
+      ...(nextDueDate ? { next_due_date: nextDueDate } : {}),
       energy,
       est_minutes: Number(estMinutes) || 10,
       owner,
@@ -164,91 +146,17 @@ export default function ChoreModal({
             </div>
           </div>
 
-          <div className="field">
-            <label className="field-label">How it repeats</label>
-            <div className="segmented" style={{ width: '100%', display: 'grid', gridTemplateColumns: '1fr 1fr' }}>
-              <button
-                type="button"
-                className={`seg-btn ${cadenceType === 'after_completion' ? 'active' : ''}`}
-                onClick={() => setCadenceType('after_completion')}
-              >
-                Reset when done
-              </button>
-              <button
-                type="button"
-                className={`seg-btn ${cadenceType === 'fixed_weekdays' ? 'active' : ''}`}
-                onClick={() => setCadenceType('fixed_weekdays')}
-              >
-                Fixed weekdays
-              </button>
-            </div>
-          </div>
-
-          {cadenceType === 'after_completion' ? (
-            <div className="field">
-              <label className="field-label">Repeat every (days after you mark it done)</label>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <input
-                  type="number"
-                  min={1}
-                  max={365}
-                  className="input"
-                  style={{ maxWidth: 110 }}
-                  value={intervalDays}
-                  onChange={(e) => setIntervalDays(e.target.value)}
-                />
-                <div className="pill-rail">
-                  {[2, 5, 7, 14, 30].map((d) => (
-                    <button
-                      key={d}
-                      type="button"
-                      className={`filter-pill ${Number(intervalDays) === d ? 'active fig' : ''}`}
-                      onClick={() => setIntervalDays(d)}
-                    >
-                      {d}d
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-          ) : (
-            <div className="field">
-              <label className="field-label">Which days</label>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                {WEEKDAYS.map((d) => (
-                  <button
-                    key={d.id}
-                    type="button"
-                    className={`day-toggle ${weekdays.includes(d.id) ? 'active' : ''}`}
-                    onClick={() => toggleDay(d.id)}
-                    title={d.full}
-                  >
-                    {d.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
+          <RecurrencePicker value={recurrence} onChange={setRecurrence} allowNone={false} />
 
           <div className="field-row">
             <div className="field">
-              <label className="field-label">Energy</label>
-              <div className="pill-rail">
-                {[
-                  { id: 'low', label: 'Low', cls: 'sage' },
-                  { id: 'medium', label: 'Steady', cls: 'honey' },
-                  { id: 'high', label: 'Focus', cls: 'clay' },
-                ].map((e) => (
-                  <button
-                    key={e.id}
-                    type="button"
-                    className={`filter-pill ${energy === e.id ? `active ${e.cls}` : ''}`}
-                    onClick={() => setEnergy(e.id)}
-                  >
-                    {e.label}
-                  </button>
-                ))}
-              </div>
+              <label className="field-label">Next due date</label>
+              <input
+                type="date"
+                className="input"
+                value={nextDueDate}
+                onChange={(e) => setNextDueDate(e.target.value)}
+              />
             </div>
             <div className="field">
               <label className="field-label">Minutes</label>
@@ -260,6 +168,26 @@ export default function ChoreModal({
                 value={estMinutes}
                 onChange={(e) => setEstMinutes(e.target.value)}
               />
+            </div>
+          </div>
+
+          <div className="field">
+            <label className="field-label">Energy</label>
+            <div className="pill-rail">
+              {[
+                { id: 'low', label: 'Low', cls: 'sage' },
+                { id: 'medium', label: 'Steady', cls: 'honey' },
+                { id: 'high', label: 'Focus', cls: 'clay' },
+              ].map((e) => (
+                <button
+                  key={e.id}
+                  type="button"
+                  className={`filter-pill ${energy === e.id ? `active ${e.cls}` : ''}`}
+                  onClick={() => setEnergy(e.id)}
+                >
+                  {e.label}
+                </button>
+              ))}
             </div>
           </div>
 

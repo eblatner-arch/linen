@@ -586,3 +586,144 @@ def test_chore_top3_pin_autoclear_and_migration(client, tmp_path, monkeypatch):
     cols = {r[1] for r in conn2.execute("PRAGMA table_info(chores)").fetchall()}
     conn2.close()
     assert "is_top3" in cols
+    assert "recurrence_json" in cols
+
+
+def test_robust_recurrence_engine_and_repeating_tasks_and_chores(client, tmp_path, monkeypatch):
+    import sqlite3
+    from datetime import date
+    from linen.backend.db import init_db
+    from linen.backend.recurrence import (
+        compute_next_occurrence,
+        format_recurrence_label,
+        legacy_columns_from_recurrence,
+    )
+
+    # 1. Pure engine tests across all 6 modes
+    # after_completion / fixed_interval with months & years + leap/EOM clamping
+    assert compute_next_occurrence({"mode": "after_completion", "interval": 1, "unit": "months"}, date(2026, 1, 31)) == date(2026, 2, 28)
+    assert compute_next_occurrence({"mode": "fixed_interval", "interval": 2, "unit": "weeks"}, date(2026, 5, 4)) == date(2026, 5, 18)
+
+    # fixed_weekdays biweekly (Mon May 4 -> Tue May 5 -> Fri May 8 same week -> Tue May 19 two weeks later)
+    biw = {"mode": "fixed_weekdays", "interval": 2, "weekdays": [1, 4]}
+    assert compute_next_occurrence(biw, date(2026, 5, 4), inclusive=False) == date(2026, 5, 5)
+    assert compute_next_occurrence(biw, date(2026, 5, 5), inclusive=False) == date(2026, 5, 8)
+    assert compute_next_occurrence(biw, date(2026, 5, 8), inclusive=False) == date(2026, 5, 19)
+    assert "Every 2 wks" in format_recurrence_label(biw)
+
+    # monthly_day (including last day = -1 & Feb clamping)
+    last_day_q = {"mode": "monthly_day", "interval": 3, "day_of_month": -1}
+    assert compute_next_occurrence(last_day_q, date(2026, 1, 15), inclusive=True) == date(2026, 1, 31)
+    assert compute_next_occurrence(last_day_q, date(2026, 1, 31), inclusive=False) == date(2026, 4, 30)
+    assert format_recurrence_label(last_day_q) == "Last day of every 3 months"
+
+    # monthly_nth_weekday (1st Saturday of every month & Last Sunday quarterly)
+    first_sat = {"mode": "monthly_nth_weekday", "interval": 1, "nth": 1, "weekday": 5}
+    assert compute_next_occurrence(first_sat, date(2026, 5, 1), inclusive=True) == date(2026, 5, 2)
+    assert compute_next_occurrence(first_sat, date(2026, 5, 2), inclusive=False) == date(2026, 6, 6)
+    assert format_recurrence_label(first_sat) == "1st Sat of every month"
+
+    last_sun_q = {"mode": "monthly_nth_weekday", "interval": 3, "nth": -1, "weekday": 6}
+    assert compute_next_occurrence(last_sun_q, date(2026, 1, 1), inclusive=True) == date(2026, 1, 25)
+    assert compute_next_occurrence(last_sun_q, date(2026, 1, 25), inclusive=False) == date(2026, 4, 26)
+
+    # yearly_date with Feb 29 leap year clamping
+    leap = {"mode": "yearly_date", "month": 2, "day": 29}
+    assert compute_next_occurrence(leap, date(2026, 1, 1), inclusive=True) == date(2026, 2, 28)
+    assert compute_next_occurrence(leap, date(2026, 3, 1), inclusive=False) == date(2027, 2, 28)
+
+    # Legacy column mapping ALWAYS satisfies SQLite CHECK ('after_completion' or 'fixed_weekdays')
+    for spec in (biw, last_day_q, first_sat, leap):
+        cad_type, _days, _wd = legacy_columns_from_recurrence(spec)
+        assert cad_type in ("after_completion", "fixed_weekdays")
+
+    # 2. API: Chores with monthly_nth_weekday & yearly_date succeed without CHECK error
+    c1 = client.post(
+        "/api/chores",
+        json={
+            "title": "Deep clean oven",
+            "room": "Kitchen",
+            "recurrence": first_sat,
+            "energy": "high",
+            "est_minutes": 45,
+        },
+    )
+    assert c1.status_code == 200
+    assert c1.json()["cadence_label"] == "1st Sat of every month"
+    c1_done = client.post(f"/api/chores/{c1.json()['id']}/complete", json={"completed_by": "primary"})
+    assert c1_done.status_code == 200
+    assert c1_done.json()["freshness_state"] == "fresh"
+
+    c2 = client.post(
+        "/api/chores",
+        json={
+            "title": "Flush water heater",
+            "room": "General",
+            "recurrence": {"mode": "yearly_date", "month": 10, "day": 1},
+            "next_due_date": "2027-10-01",
+        },
+    )
+    assert c2.status_code == 200
+    assert c2.json()["cadence_label"] == "Yearly on Oct 1"
+    assert c2.json()["next_due_date"] == "2027-10-01"
+
+    # 3. API: Repeating task auto-spawns next occurrence with fresh unchecked subtasks on completion
+    t_res = client.post(
+        "/api/tasks",
+        json={
+            "title": "Pay quarterly estimated taxes",
+            "status": "today",
+            "recurrence": {"mode": "monthly_day", "interval": 3, "day_of_month": 15},
+            "subtasks": ["Download summary", "Submit payment"],
+        },
+    ).json()
+    assert t_res["recurrence_label"] == "15th of every 3 months"
+
+    done_res = client.patch(f"/api/tasks/{t_res['id']}", json={"status": "done"}).json()
+    assert done_res["status"] == "done"
+    assert "next_task_id" in done_res
+
+    all_tasks = client.get("/api/tasks").json()
+    spawned = next(t for t in all_tasks if t["id"] == done_res["next_task_id"])
+    assert spawned["status"] == "today"
+    assert spawned["due_date"] > done_res["completed_at"][:10]
+    assert spawned["is_top3"] is False
+    assert len(spawned["subtasks"]) == 2
+    assert all(not s["is_done"] for s in spawned["subtasks"])
+
+    # 4. Legacy DB migration adds recurrence_json to tasks & chores
+    legacy_db = tmp_path / "legacy_rec.db"
+    conn = sqlite3.connect(str(legacy_db))
+    conn.execute(
+        """CREATE TABLE tasks (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, notes TEXT DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'today', is_top3 INTEGER NOT NULL DEFAULT 0,
+            energy TEXT NOT NULL DEFAULT 'medium', est_minutes INTEGER DEFAULT 15,
+            owner TEXT NOT NULL DEFAULT 'primary', due_date TEXT,
+            sort_order INTEGER NOT NULL DEFAULT 0, completed_at TEXT,
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL, is_sample INTEGER NOT NULL DEFAULT 0
+        )"""
+    )
+    conn.execute(
+        """CREATE TABLE chores (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, room TEXT NOT NULL DEFAULT 'General',
+            notes TEXT DEFAULT '', cadence_type TEXT NOT NULL DEFAULT 'after_completion',
+            interval_days INTEGER NOT NULL DEFAULT 7, weekdays_json TEXT NOT NULL DEFAULT '[]',
+            energy TEXT NOT NULL DEFAULT 'low', est_minutes INTEGER DEFAULT 10,
+            owner TEXT NOT NULL DEFAULT 'shared', last_completed_at TEXT, last_completed_by TEXT,
+            next_due_date TEXT, is_active INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL, is_sample INTEGER NOT NULL DEFAULT 0
+        )"""
+    )
+    conn.execute("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+    conn.execute("INSERT INTO settings VALUES ('starter_seeded', '1')")
+    conn.commit()
+    conn.close()
+
+    monkeypatch.setenv("DATABASE_PATH", str(legacy_db))
+    init_db()
+
+    conn2 = sqlite3.connect(str(legacy_db))
+    assert "recurrence_json" in {r[1] for r in conn2.execute("PRAGMA table_info(tasks)").fetchall()}
+    assert "recurrence_json" in {r[1] for r in conn2.execute("PRAGMA table_info(chores)").fetchall()}
+    conn2.close()

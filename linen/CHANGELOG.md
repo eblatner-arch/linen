@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.4.0
+- Added a robust **shared recurrence engine** for both **Chores** and **Tasks**:
+  - **Resets when done** (every N days / weeks / months / years)
+  - **Fixed calendar interval** (every N days / weeks / months / years)
+  - **Specific weekdays** (weekly, biweekly, every N weeks, plus Weekdays / Weekends shortcuts)
+  - **Monthly on a date** (day 1–31 or Last day of the month, every 1–12 months)
+  - **Monthly on a weekday** (e.g., 1st Saturday, Last Sunday, quarterly)
+  - **Yearly on a specific date** (with automatic leap-year / month-end clamping)
+- Added repeating **Tasks** that automatically spawn the next occurrence (with fresh unchecked subtasks) when checked off, plus a quiet collapsible **Upcoming** tray on Today so future items stay out of your way until due.
+- Added optional **Due Date** (tasks) and **Next Due Date** (chores) fields plus a reusable `RecurrencePicker` with 1-tap presets and live English summaries.
+
 ## 1.3.1
 - **Unified Today view:** Ready chores now live directly inside **On Today's Plate** alongside tasks (with a quick `All | Tasks | Chores` filter, Focus Timer, and tactile check-off), replacing the duplicate "Around the House" box.
 - Added **Top 3 Anchor pinning** for ready chores (`chores.is_top3` with automatic SQLite migration, auto-cleared on completion).

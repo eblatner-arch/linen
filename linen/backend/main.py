@@ -43,6 +43,11 @@ from .models import (
     TaskCreate,
     TaskPatch,
 )
+from .recurrence import (
+    compute_next_occurrence,
+    legacy_columns_from_recurrence,
+    normalize_recurrence,
+)
 from .services import (
     EventBroker,
     build_bootstrap,
@@ -104,7 +109,7 @@ async def lifespan(_app: FastAPI):
             pass
 
 
-app = FastAPI(title="Linen — Daily Rhythm & Home", version="1.3.1", lifespan=lifespan)
+app = FastAPI(title="Linen — Daily Rhythm & Home", version="1.4.0", lifespan=lifespan)
 
 
 def _current_user(request: Request, settings: dict[str, str]) -> dict[str, Any]:
@@ -190,10 +195,12 @@ async def create_task(body: TaskCreate, request: Request) -> dict[str, Any]:
             (body.status,),
         ).fetchone()["m"]
         completed_at = now_iso if body.status == "done" else None
+        rec = normalize_recurrence(body.recurrence.model_dump()) if body.recurrence else None
+        rec_json = json.dumps(rec) if rec else None
         cur = conn.execute(
             """INSERT INTO tasks
-               (title, notes, status, is_top3, energy, est_minutes, owner, due_date, sort_order, completed_at, created_at, updated_at, is_sample)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)""",
+               (title, notes, status, is_top3, energy, est_minutes, owner, due_date, recurrence_json, sort_order, completed_at, created_at, updated_at, is_sample)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)""",
             (
                 body.title.strip(),
                 body.notes.strip(),
@@ -203,6 +210,7 @@ async def create_task(body: TaskCreate, request: Request) -> dict[str, Any]:
                 body.est_minutes,
                 body.owner,
                 due_date,
+                rec_json,
                 int(max_sort) + 1,
                 completed_at,
                 now_iso,
@@ -286,6 +294,13 @@ async def update_task(task_id: int, body: TaskPatch, request: Request) -> dict[s
         owner = data.get("owner", existing["owner"])
         due_date = data.get("due_date", existing["due_date"])
         sort_order = data.get("sort_order", existing["sort_order"])
+        if data.get("clear_recurrence"):
+            rec_json = None
+        elif "recurrence" in data and body.recurrence is not None:
+            rec_norm = normalize_recurrence(body.recurrence.model_dump())
+            rec_json = json.dumps(rec_norm) if rec_norm else None
+        else:
+            rec_json = existing["recurrence_json"]
 
         if status != "today":
             is_top3 = 0
@@ -297,11 +312,43 @@ async def update_task(task_id: int, body: TaskPatch, request: Request) -> dict[s
         conn.execute(
             """UPDATE tasks
                SET title=?, notes=?, status=?, is_top3=?, energy=?, est_minutes=?,
-                   owner=?, due_date=?, sort_order=?, completed_at=?, updated_at=?
+                   owner=?, due_date=?, recurrence_json=?, sort_order=?, completed_at=?, updated_at=?
                WHERE id=?""",
-            (title, notes, status, is_top3, energy, est_minutes, owner, due_date, sort_order, completed_at, now_iso, task_id),
+            (title, notes, status, is_top3, energy, est_minutes, owner, due_date, rec_json, sort_order, completed_at, now_iso, task_id),
         )
+
+        # Auto-spawn next occurrence when a repeating task transitions to done
+        spawned_id = None
+        if status == "done" and existing["status"] != "done" and rec_json:
+            try:
+                rec_parsed = normalize_recurrence(json.loads(rec_json))
+            except (ValueError, TypeError):
+                rec_parsed = None
+            if rec_parsed:
+                next_due = compute_next_occurrence(rec_parsed, local_today(tz_name), inclusive=False)
+                max_sort = conn.execute(
+                    "SELECT COALESCE(MAX(sort_order), 0) AS m FROM tasks WHERE status = 'today'"
+                ).fetchone()["m"]
+                cur_next = conn.execute(
+                    """INSERT INTO tasks
+                       (title, notes, status, is_top3, energy, est_minutes, owner, due_date, recurrence_json, sort_order, created_at, updated_at, is_sample)
+                       VALUES (?, ?, 'today', 0, ?, ?, ?, ?, ?, ?, ?, ?, 0)""",
+                    (title, notes, energy, est_minutes, owner, next_due.isoformat(), rec_json, int(max_sort) + 1, now_iso, now_iso),
+                )
+                spawned_id = cur_next.lastrowid
+                orig_subs = conn.execute(
+                    "SELECT title, sort_order FROM subtasks WHERE task_id = ? ORDER BY sort_order ASC, id ASC",
+                    (task_id,),
+                ).fetchall()
+                for s in orig_subs:
+                    conn.execute(
+                        "INSERT INTO subtasks(task_id, title, is_done, sort_order) VALUES (?, ?, 0, ?)",
+                        (spawned_id, s["title"], s["sort_order"]),
+                    )
+
         updated = [t for t in fetch_tasks(conn) if t["id"] == task_id][0]
+        if spawned_id is not None:
+            updated["next_task_id"] = spawned_id
         prev_owner = existing["owner"]
         settings = get_settings_dict(conn)
     await _emit("tasks")
@@ -360,27 +407,34 @@ async def promote_task_to_chore(task_id: int, body: PromoteChoreRequest) -> dict
         tz_name = _tz(conn)
         now_iso = local_now(tz_name).isoformat(timespec="seconds")
         today = local_today(tz_name)
-        wdays = sorted({int(d) % 7 for d in body.weekdays})
+        rec = normalize_recurrence(
+            body.recurrence.model_dump() if body.recurrence else None,
+            fallback_cadence_type=body.cadence_type,
+            fallback_interval_days=body.interval_days,
+            fallback_weekdays=body.weekdays,
+        )
+        cad_type, interval_days, wdays = legacy_columns_from_recurrence(rec)
         next_due = (
-            compute_next_due_date("fixed_weekdays", body.interval_days, wdays, today, inclusive_weekday=True)
-            if body.cadence_type == "fixed_weekdays"
+            compute_next_occurrence(rec, today, inclusive=True)
+            if rec["mode"] != "after_completion"
             else today
         )
         cur = conn.execute(
             """INSERT INTO chores
-               (title, room, notes, cadence_type, interval_days, weekdays_json, energy, est_minutes, owner, next_due_date, is_active, created_at, is_sample)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 0)""",
+               (title, room, notes, cadence_type, interval_days, weekdays_json, energy, est_minutes, owner, next_due_date, recurrence_json, is_active, created_at, is_sample)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 0)""",
             (
                 existing["title"],
                 body.room.strip() or "General",
                 existing["notes"] or "",
-                body.cadence_type,
-                body.interval_days,
+                cad_type,
+                interval_days,
                 json.dumps(wdays),
                 existing["energy"],
                 existing["est_minutes"] or 10,
                 body.owner or existing["owner"],
                 next_due.isoformat(),
+                json.dumps(rec),
                 now_iso,
             ),
         )
@@ -503,27 +557,35 @@ async def create_chore(body: ChoreCreate, request: Request) -> dict[str, Any]:
         tz_name = _tz(conn)
         now_iso = local_now(tz_name).isoformat(timespec="seconds")
         today = local_today(tz_name)
-        wdays = sorted({int(d) % 7 for d in body.weekdays})
-        next_due = (
-            compute_next_due_date("fixed_weekdays", body.interval_days, wdays, today, inclusive_weekday=True)
-            if body.cadence_type == "fixed_weekdays"
-            else today
+        rec = normalize_recurrence(
+            body.recurrence.model_dump() if body.recurrence else None,
+            fallback_cadence_type=body.cadence_type,
+            fallback_interval_days=body.interval_days,
+            fallback_weekdays=body.weekdays,
         )
+        cad_type, interval_days, wdays = legacy_columns_from_recurrence(rec)
+        if body.next_due_date:
+            next_due = _safe_date(body.next_due_date, tz_name) or today
+        elif rec["mode"] == "after_completion":
+            next_due = today
+        else:
+            next_due = compute_next_occurrence(rec, today, inclusive=True)
         cur = conn.execute(
             """INSERT INTO chores
-               (title, room, notes, cadence_type, interval_days, weekdays_json, energy, est_minutes, owner, next_due_date, is_active, created_at, is_sample)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 0)""",
+               (title, room, notes, cadence_type, interval_days, weekdays_json, energy, est_minutes, owner, next_due_date, recurrence_json, is_active, created_at, is_sample)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 0)""",
             (
                 body.title.strip(),
                 body.room.strip() or "General",
                 body.notes.strip(),
-                body.cadence_type,
-                body.interval_days,
+                cad_type,
+                interval_days,
                 json.dumps(wdays),
                 body.energy,
                 body.est_minutes,
                 body.owner,
                 next_due.isoformat(),
+                json.dumps(rec),
                 now_iso,
             ),
         )
@@ -558,40 +620,61 @@ async def update_chore(chore_id: int, body: ChorePatch, request: Request) -> dic
         title = data["title"].strip() if "title" in data else existing["title"]
         room = data["room"].strip() if "room" in data else existing["room"]
         notes = data["notes"].strip() if "notes" in data else existing["notes"]
-        cadence_type = data.get("cadence_type", existing["cadence_type"])
-        interval_days = data.get("interval_days", existing["interval_days"])
-        if "weekdays" in data and data["weekdays"] is not None:
-            wdays = sorted({int(d) % 7 for d in data["weekdays"]})
+        if "recurrence" in data and body.recurrence is not None:
+            rec = normalize_recurrence(body.recurrence.model_dump())
+            cadence_type, interval_days, wdays = legacy_columns_from_recurrence(rec)
             weekdays_json = json.dumps(wdays)
+            rec_json = json.dumps(rec)
+            rec_changed = True
         else:
-            weekdays_json = existing["weekdays_json"]
-            wdays = json.loads(weekdays_json or "[]")
+            cadence_type = data.get("cadence_type", existing["cadence_type"])
+            interval_days = data.get("interval_days", existing["interval_days"])
+            if "weekdays" in data and data["weekdays"] is not None:
+                wdays = sorted({int(d) % 7 for d in data["weekdays"]})
+                weekdays_json = json.dumps(wdays)
+            else:
+                weekdays_json = existing["weekdays_json"]
+                wdays = json.loads(weekdays_json or "[]")
+            rec_changed = any(k in data for k in ("cadence_type", "interval_days", "weekdays"))
+            existing_rec_raw = json.loads(existing["recurrence_json"]) if existing["recurrence_json"] else None
+            rec = normalize_recurrence(
+                None if rec_changed else existing_rec_raw,
+                fallback_cadence_type=cadence_type,
+                fallback_interval_days=interval_days,
+                fallback_weekdays=wdays,
+            )
+            rec_json = json.dumps(rec)
+
         energy = data.get("energy", existing["energy"])
         est_minutes = data.get("est_minutes", existing["est_minutes"])
         owner = data.get("owner", existing["owner"])
         is_top3 = int(bool(data["is_top3"])) if "is_top3" in data else int(existing["is_top3"])
         is_active = int(bool(data["is_active"])) if "is_active" in data else int(existing["is_active"])
 
-        # Recalculate next_due_date if cadence changed
+        # Recalculate next_due_date if explicitly supplied or cadence changed
         next_due = existing["next_due_date"]
-        if any(k in data for k in ("cadence_type", "interval_days", "weekdays")):
+        if "next_due_date" in data and data["next_due_date"]:
+            parsed = _safe_date(data["next_due_date"], tz_name)
+            if parsed:
+                next_due = parsed.isoformat()
+        elif rec_changed:
             ref = local_today(tz_name)
             if existing["last_completed_at"]:
                 ref = _safe_date(existing["last_completed_at"], tz_name) or ref
-                next_due = compute_next_due_date(cadence_type, interval_days, wdays, ref).isoformat()
+                next_due = compute_next_occurrence(rec, ref, inclusive=False).isoformat()
             else:
                 next_due = (
-                    compute_next_due_date("fixed_weekdays", interval_days, wdays, ref, inclusive_weekday=True).isoformat()
-                    if cadence_type == "fixed_weekdays"
+                    compute_next_occurrence(rec, ref, inclusive=True).isoformat()
+                    if rec["mode"] != "after_completion"
                     else ref.isoformat()
                 )
 
         conn.execute(
             """UPDATE chores
                SET title=?, room=?, notes=?, cadence_type=?, interval_days=?, weekdays_json=?,
-                   energy=?, est_minutes=?, owner=?, next_due_date=?, is_top3=?, is_active=?
+                   energy=?, est_minutes=?, owner=?, next_due_date=?, recurrence_json=?, is_top3=?, is_active=?
                WHERE id=?""",
-            (title, room, notes, cadence_type, interval_days, weekdays_json, energy, est_minutes, owner, next_due, is_top3, is_active, chore_id),
+            (title, room, notes, cadence_type, interval_days, weekdays_json, energy, est_minutes, owner, next_due, rec_json, is_top3, is_active, chore_id),
         )
         row = conn.execute("SELECT * FROM chores WHERE id = ?", (chore_id,)).fetchone()
         chore = enrich_chore(row, tz_name)
@@ -640,13 +723,9 @@ async def complete_chore(chore_id: int, body: ChoreCompleteRequest | None = None
         now = local_now(tz_name)
         now_iso = now.isoformat(timespec="seconds")
         wdays = json.loads(existing["weekdays_json"] or "[]")
-        next_due = compute_next_due_date(
-            existing["cadence_type"],
-            existing["interval_days"],
-            wdays,
-            now.date(),
-            inclusive_weekday=False,
-        )
+        raw_rec = json.loads(existing["recurrence_json"]) if existing["recurrence_json"] else None
+        rec = normalize_recurrence(raw_rec, existing["cadence_type"], existing["interval_days"], wdays)
+        next_due = compute_next_occurrence(rec, now.date(), inclusive=False)
         conn.execute(
             "INSERT INTO chore_logs(chore_id, completed_at, completed_by) VALUES (?, ?, ?)",
             (chore_id, now_iso, req.completed_by),
@@ -681,9 +760,11 @@ async def undo_chore(chore_id: int) -> dict[str, Any]:
             (chore_id,),
         ).fetchone()
         wdays = json.loads(existing["weekdays_json"] or "[]")
+        raw_rec = json.loads(existing["recurrence_json"]) if existing["recurrence_json"] else None
+        rec = normalize_recurrence(raw_rec, existing["cadence_type"], existing["interval_days"], wdays)
         if prev:
             prev_date = _safe_date(prev["completed_at"], tz_name) or local_today(tz_name)
-            next_due = compute_next_due_date(existing["cadence_type"], existing["interval_days"], wdays, prev_date)
+            next_due = compute_next_occurrence(rec, prev_date, inclusive=False)
             conn.execute(
                 "UPDATE chores SET last_completed_at=?, last_completed_by=?, next_due_date=? WHERE id=?",
                 (prev["completed_at"], prev["completed_by"], next_due.isoformat(), chore_id),

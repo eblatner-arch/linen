@@ -78,6 +78,12 @@ function TaskRow({
               {task.energy === 'low' ? 'Low' : task.energy === 'medium' ? 'Steady' : 'Focus'}
             </span>
             {task.est_minutes ? <span className="chip num">{task.est_minutes}m</span> : null}
+            {task.recurrence_label ? (
+              <span className="chip" style={{ gap: 4 }}>
+                <RefreshCw size={10} />
+                {task.recurrence_label}
+              </span>
+            ) : null}
             {task.owner !== 'primary' && (
               <span className={`chip ${ownerChipClass(task.owner)}`}>
                 {ownerLabel(task.owner, settings)}
@@ -251,6 +257,7 @@ export default function TodayView({
   const [plateInput, setPlateInput] = useState('');
   const [plateFilter, setPlateFilter] = useState('all'); // 'all' | 'tasks' | 'chores'
   const [doneOpen, setDoneOpen] = useState(false);
+  const [upcomingOpen, setUpcomingOpen] = useState(false);
 
   const primaryName = settings.primary_member_name || 'Me';
   const partnerName = settings.partner_member_name || 'Partner';
@@ -274,8 +281,23 @@ export default function TodayView({
   const matchesEnergy = (item) => energyFilter === 'all' || item.energy === energyFilter;
 
   const todayTasks = useMemo(
-    () => (data.tasks || []).filter((t) => t.status === 'today' && matchesOwner(t) && matchesEnergy(t)),
-    [data.tasks, ownerFilter, energyFilter]
+    () =>
+      (data.tasks || []).filter(
+        (t) =>
+          t.status === 'today' &&
+          (!t.due_date || t.due_date <= todayStr) &&
+          matchesOwner(t) &&
+          matchesEnergy(t)
+      ),
+    [data.tasks, todayStr, ownerFilter, energyFilter]
+  );
+
+  const upcomingTasks = useMemo(
+    () =>
+      (data.tasks || [])
+        .filter((t) => t.status === 'today' && t.due_date && t.due_date > todayStr && matchesOwner(t))
+        .sort((a, b) => (a.due_date || '').localeCompare(b.due_date || '')),
+    [data.tasks, todayStr, ownerFilter]
   );
 
   const readyChores = useMemo(
@@ -331,10 +353,12 @@ export default function TodayView({
 
   const doneCount = doneTasksToday.length + doneChoresToday.length;
   const openCountAllEnergy = useMemo(() => {
-    const t = (data.tasks || []).filter((x) => x.status === 'today' && matchesOwner(x)).length;
+    const t = (data.tasks || []).filter(
+      (x) => x.status === 'today' && (!x.due_date || x.due_date <= todayStr) && matchesOwner(x)
+    ).length;
     const c = (data.chores || []).filter((x) => x.freshness_state === 'ready' && matchesOwner(x)).length;
     return t + c;
-  }, [data.tasks, data.chores, ownerFilter]);
+  }, [data.tasks, data.chores, todayStr, ownerFilter]);
   const totalForWhisper = doneCount + openCountAllEnergy;
 
   const submitAnchor = (e) => {
@@ -636,6 +660,44 @@ export default function TodayView({
                         onEdit={onEditChore}
                         onStartTimer={onStartChoreTimer}
                       />
+                    ))}
+                  </div>
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* Upcoming Scheduled / Spawned Repeating Tasks */}
+          {upcomingTasks.length > 0 && (
+            <section className="paper-card tinted">
+              <button
+                type="button"
+                className="tray-toggle"
+                onClick={() => setUpcomingOpen((v) => !v)}
+              >
+                <span>Upcoming ({upcomingTasks.length})</span>
+                {upcomingOpen ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+              </button>
+              {upcomingOpen && (
+                <div className="card-body" style={{ paddingTop: 0 }}>
+                  <div className="task-list">
+                    {upcomingTasks.map((t) => (
+                      <div key={`up-${t.id}`} className="task-row">
+                        <div className="task-row-main" style={{ alignItems: 'center' }}>
+                          <div className="task-content" onClick={() => onInspectTask(t)}>
+                            <div className="task-title">{t.title}</div>
+                            <div className="task-chips">
+                              <span className="chip chambray num">{t.due_date}</span>
+                              {t.recurrence_label && (
+                                <span className="chip" style={{ gap: 4 }}>
+                                  <RefreshCw size={10} />
+                                  {t.recurrence_label}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
                     ))}
                   </div>
                 </div>
