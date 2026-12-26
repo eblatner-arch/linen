@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.6.1
+- Switched the default Gemini model from deprecated `gemini-2.5-flash-lite` to **`gemini-3.1-flash-lite`** (with automatic migration for existing installs).
+- Added **`gemini-helium`** to the model picker with automatic `thinkingConfig.thinkingLevel: "low"` (`"minimal"` on key tests) for fast, token-efficient JSON extraction; removed `gemini-2.5-flash-lite` and `gemini-3.8-flash`.
+- Added a **Custom model ID** option in Settings so any future Google AI Studio model can be entered directly.
+
 ## 1.6.0
 - Added **Google Gemini Smart Brain Dump (Voice + Text)**: speak or paste a messy paragraph and Gemini splits it into Tasks (with energy, duration, due dates & tiny micro-steps), Chores (with room & recurrence), and List items (routed to your real lists) in a calm review-before-saving sheet.
 - Added **Settings → Smart Brain Dump (Google Gemini)** with server-side API key storage (never leaked in API responses or backups), model picker (`gemini-2.5-flash-lite` recommended, `gemini-3.1-flash-lite`, `gemini-3.5-flash-lite`, `gemini-3.8-flash`), and live **Test key** button.

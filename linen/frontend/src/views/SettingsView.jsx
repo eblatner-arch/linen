@@ -9,6 +9,13 @@ import {
 } from '../push.js';
 import { ConfirmModal } from '../components/SheetModal.jsx';
 
+const PRESET_GEMINI_MODELS = [
+  { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash-Lite (~$0.35/mo · recommended)' },
+  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite (~$0.55/mo)' },
+  { id: 'gemini-helium', label: 'Gemini Helium (smartest & token-efficient)' },
+];
+const PRESET_GEMINI_IDS = new Set(PRESET_GEMINI_MODELS.map((m) => m.id));
+
 export default function SettingsView({
   settings,
   currentUser,
@@ -47,10 +54,14 @@ export default function SettingsView({
 
   // Google Gemini Smart Brain Dump settings
   const [geminiKeyInput, setGeminiKeyInput] = useState('');
-  const [geminiModel, setGeminiModel] = useState(settings?.gemini_model || 'gemini-2.5-flash-lite');
+  const [geminiModel, setGeminiModel] = useState(settings?.gemini_model || 'gemini-3.1-flash-lite');
+  const [customModelMode, setCustomModelMode] = useState(() =>
+    Boolean(settings?.gemini_model && !PRESET_GEMINI_IDS.has(settings.gemini_model))
+  );
   const [geminiTesting, setGeminiTesting] = useState(false);
   const geminiConfigured = settings?.gemini_configured === '1';
   const geminiKeyHint = settings?.gemini_key_hint || '';
+  const effectiveGeminiModel = geminiModel.trim() || 'gemini-3.1-flash-lite';
 
   // Direct PWA Web Push state
   const pushEnv = useMemo(() => getPushEnvironment(), []);
@@ -94,7 +105,9 @@ export default function SettingsView({
     setEveningTarget(settings?.notify_evening_target || 'primary');
     setHandoffEnabled(settings?.notify_handoff_enabled === '1');
     setHandoffLists(settings?.notify_handoff_lists === '1');
-    setGeminiModel(settings?.gemini_model || 'gemini-2.5-flash-lite');
+    const syncedModel = settings?.gemini_model || 'gemini-3.1-flash-lite';
+    setGeminiModel(syncedModel);
+    setCustomModelMode(Boolean(syncedModel && !PRESET_GEMINI_IDS.has(syncedModel)));
   }, [settings]);
 
   const handleSave = (e) => {
@@ -116,7 +129,7 @@ export default function SettingsView({
       notify_evening_target: eveningTarget,
       notify_handoff_enabled: handoffEnabled,
       notify_handoff_lists: handoffLists,
-      gemini_model: geminiModel,
+      gemini_model: effectiveGeminiModel,
       ...(geminiKeyInput.trim() ? { gemini_api_key: geminiKeyInput.trim() } : {}),
     });
     if (geminiKeyInput.trim()) setGeminiKeyInput('');
@@ -127,7 +140,7 @@ export default function SettingsView({
     try {
       const res = await api.testAi({
         api_key_override: geminiKeyInput.trim() || undefined,
-        model_override: geminiModel,
+        model_override: effectiveGeminiModel,
       });
       onToast?.(res.ok ? res.detail : `Gemini error: ${res.detail}`);
     } catch (err) {
@@ -736,14 +749,36 @@ export default function SettingsView({
                 <label className="field-label">Model</label>
                 <select
                   className="select"
-                  value={geminiModel}
-                  onChange={(e) => setGeminiModel(e.target.value)}
+                  value={customModelMode ? '__custom__' : geminiModel}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (val === '__custom__') {
+                      setCustomModelMode(true);
+                      if (PRESET_GEMINI_IDS.has(geminiModel)) {
+                        setGeminiModel('');
+                      }
+                    } else {
+                      setCustomModelMode(false);
+                      setGeminiModel(val);
+                    }
+                  }}
                 >
-                  <option value="gemini-2.5-flash-lite">Gemini 2.5 Flash-Lite (~$0.08/mo · recommended)</option>
-                  <option value="gemini-3.1-flash-lite">Gemini 3.1 Flash-Lite (~$0.28/mo)</option>
-                  <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (~$0.44/mo)</option>
-                  <option value="gemini-3.8-flash">Gemini 3.8 Flash (heavier reasoning)</option>
+                  {PRESET_GEMINI_MODELS.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.label}
+                    </option>
+                  ))}
+                  <option value="__custom__">Custom model ID…</option>
                 </select>
+                {customModelMode && (
+                  <input
+                    className="input"
+                    style={{ marginTop: 8 }}
+                    value={geminiModel}
+                    onChange={(e) => setGeminiModel(e.target.value)}
+                    placeholder="e.g. gemini-helium"
+                  />
+                )}
               </div>
             </div>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -752,7 +787,7 @@ export default function SettingsView({
                 className="btn btn-primary btn-sm"
                 onClick={() => {
                   onSaveSettings({
-                    gemini_model: geminiModel,
+                    gemini_model: effectiveGeminiModel,
                     ...(geminiKeyInput.trim() ? { gemini_api_key: geminiKeyInput.trim() } : {}),
                   });
                   setGeminiKeyInput('');

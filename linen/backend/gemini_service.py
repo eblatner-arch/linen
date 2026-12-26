@@ -11,13 +11,12 @@ import httpx
 from .recurrence import format_recurrence_label, normalize_recurrence
 
 GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
-DEFAULT_GEMINI_MODEL = "gemini-2.5-flash-lite"
+DEFAULT_GEMINI_MODEL = "gemini-3.1-flash-lite"
 
 ALLOWED_MODELS = [
-    {"id": "gemini-2.5-flash-lite", "label": "Gemini 2.5 Flash-Lite (~$0.08/mo · recommended)"},
-    {"id": "gemini-3.1-flash-lite", "label": "Gemini 3.1 Flash-Lite (~$0.28/mo)"},
-    {"id": "gemini-3.5-flash-lite", "label": "Gemini 3.5 Flash-Lite (~$0.44/mo)"},
-    {"id": "gemini-3.8-flash", "label": "Gemini 3.8 Flash (heavier reasoning)"},
+    {"id": "gemini-3.1-flash-lite", "label": "Gemini 3.1 Flash-Lite (~$0.35/mo · recommended)"},
+    {"id": "gemini-3.5-flash-lite", "label": "Gemini 3.5 Flash-Lite (~$0.55/mo)"},
+    {"id": "gemini-helium", "label": "Gemini Helium (smartest & token-efficient)"},
 ]
 
 _JSON_FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
@@ -47,12 +46,30 @@ def _extract_json(raw_text: str) -> dict[str, Any]:
     return {}
 
 
+def _build_generation_config(
+    model_id: str,
+    temperature: float,
+    max_tokens: int,
+    thinking_level: str | None = None,
+) -> dict[str, Any]:
+    cfg: dict[str, Any] = {
+        "responseMimeType": "application/json",
+        "temperature": temperature,
+        "maxOutputTokens": max_tokens,
+    }
+    if model_id.lower().startswith("gemini-helium"):
+        cfg["thinkingConfig"] = {"thinkingLevel": thinking_level or "low"}
+        cfg["maxOutputTokens"] = max(max_tokens, 256)
+    return cfg
+
+
 async def _call_gemini(
     api_key: str,
     model: str,
     parts: list[dict[str, Any]],
     temperature: float = 0.2,
     max_tokens: int = 2048,
+    thinking_level: str | None = None,
 ) -> dict[str, Any]:
     key = (api_key or "").strip()
     if not key:
@@ -61,11 +78,12 @@ async def _call_gemini(
     url = f"{GEMINI_API_BASE}/{model_id}:generateContent"
     payload = {
         "contents": [{"role": "user", "parts": parts}],
-        "generationConfig": {
-            "responseMimeType": "application/json",
-            "temperature": temperature,
-            "maxOutputTokens": max_tokens,
-        },
+        "generationConfig": _build_generation_config(
+            model_id,
+            temperature,
+            max_tokens,
+            thinking_level=thinking_level,
+        ),
     }
     headers = {
         "Content-Type": "application/json",
@@ -105,6 +123,7 @@ async def test_gemini_connection(api_key: str, model: str | None = None) -> dict
             [{"text": 'Reply with JSON: {"ok": true}'}],
             temperature=0.0,
             max_tokens=32,
+            thinking_level="minimal",
         )
         if parsed.get("ok") is True or parsed:
             return {"ok": True, "model": model_id, "detail": f"Connected to {model_id}"}

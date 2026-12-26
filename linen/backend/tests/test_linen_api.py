@@ -882,3 +882,70 @@ def test_gemini_privacy_parse_voice_text_commit_and_fallback(client, monkeypatch
     cleared = client.patch("/api/settings", json={"clear_gemini_api_key": True}).json()
     assert cleared["gemini_configured"] == "0"
     assert cleared["gemini_key_hint"] == ""
+
+
+def test_gemini_models_helium_thinking_migration_and_custom_id(client, tmp_path, monkeypatch):
+    import sqlite3
+    from linen.backend import gemini_service
+    from linen.backend.db import init_db
+
+    # 1. /api/ai/models reflects v1.6.1 lineup
+    models_resp = client.get("/api/ai/models")
+    assert models_resp.status_code == 200
+    models_body = models_resp.json()
+    assert models_body["default"] == "gemini-3.1-flash-lite"
+    assert [m["id"] for m in models_body["models"]] == [
+        "gemini-3.1-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-helium",
+    ]
+
+    # 2. _build_generation_config sets thinkingConfig + safe maxOutputTokens for Helium only
+    helium_cfg = gemini_service._build_generation_config("gemini-helium", 0.2, 32)
+    assert helium_cfg["thinkingConfig"] == {"thinkingLevel": "low"}
+    assert helium_cfg["maxOutputTokens"] == 256
+
+    helium_min = gemini_service._build_generation_config(
+        "gemini-helium", 0.0, 32, thinking_level="minimal"
+    )
+    assert helium_min["thinkingConfig"] == {"thinkingLevel": "minimal"}
+    assert helium_min["maxOutputTokens"] == 256
+
+    lite_cfg = gemini_service._build_generation_config("gemini-3.1-flash-lite", 0.2, 32)
+    assert "thinkingConfig" not in lite_cfg
+    assert lite_cfg["maxOutputTokens"] == 32
+
+    # 3. init_db migrates deprecated gemini-2.5-flash-lite -> gemini-3.1-flash-lite only
+    mig_db = tmp_path / "mig_gemini.db"
+    conn = sqlite3.connect(str(mig_db))
+    conn.execute("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+    conn.execute("INSERT INTO settings VALUES ('starter_seeded', '1')")
+    conn.execute("INSERT INTO settings VALUES ('gemini_model', 'gemini-2.5-flash-lite')")
+    conn.commit()
+    conn.close()
+
+    monkeypatch.setenv("DATABASE_PATH", str(mig_db))
+    init_db()
+
+    conn2 = sqlite3.connect(str(mig_db))
+    row = conn2.execute("SELECT value FROM settings WHERE key = 'gemini_model'").fetchone()
+    assert row[0] == "gemini-3.1-flash-lite"
+
+    # Non-2.5 choices (helium / custom) are preserved
+    conn2.execute("UPDATE settings SET value = 'gemini-helium' WHERE key = 'gemini_model'")
+    conn2.commit()
+    conn2.close()
+    init_db()
+    conn3 = sqlite3.connect(str(mig_db))
+    assert conn3.execute("SELECT value FROM settings WHERE key = 'gemini_model'").fetchone()[0] == "gemini-helium"
+    conn3.execute("UPDATE settings SET value = 'gemini-custom-preview' WHERE key = 'gemini_model'")
+    conn3.commit()
+    conn3.close()
+    init_db()
+    conn4 = sqlite3.connect(str(mig_db))
+    assert conn4.execute("SELECT value FROM settings WHERE key = 'gemini_model'").fetchone()[0] == "gemini-custom-preview"
+    conn4.close()
+
+    # 4. PATCH /api/settings accepts & persists a custom model ID
+    updated = client.patch("/api/settings", json={"gemini_model": "gemini-custom-preview"}).json()
+    assert updated["gemini_model"] == "gemini-custom-preview"

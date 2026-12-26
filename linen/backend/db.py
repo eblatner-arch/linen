@@ -221,7 +221,7 @@ def init_db() -> None:
             "notify_last_morning_date": "",
             "notify_last_evening_date": "",
             "gemini_api_key": "",
-            "gemini_model": "gemini-2.5-flash-lite",
+            "gemini_model": "gemini-3.1-flash-lite",
             "theme": "light",
         }
         for k, v in defaults.items():
@@ -229,6 +229,12 @@ def init_db() -> None:
                 "INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)",
                 (k, v),
             )
+
+        # Migrate installs still on deprecated gemini-2.5-flash-lite default
+        conn.execute(
+            "UPDATE settings SET value = 'gemini-3.1-flash-lite' "
+            "WHERE key = 'gemini_model' AND value = 'gemini-2.5-flash-lite'"
+        )
 
         seeded = conn.execute(
             "SELECT value FROM settings WHERE key = 'starter_seeded'"
