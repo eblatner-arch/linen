@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.6.5
+- Fixed iOS PWA modals (like *New list* and *Add to Linen*) being hidden behind the on-screen keyboard by tracking `window.visualViewport` in `SheetModal`.
+- Fixed the iPhone status bar / Dynamic Island clipping the top half of the Linen header by integrating `safe-area-inset-top` directly into `.masthead`.
+
 ## 1.6.4
 - Wrapped filter pill rails (`flex-wrap: wrap`) and shortened Today's energy pills (`All`, `Low`, `Steady`, `Focus`, `Essentials`) so every option is visible at a glance without sideways scrolling.
 - Clarified the 4-tab mental model (**Today** · **Home** · **Dump** · **Lists**) with plain-English headers so it's clear where house upkeep, messy brain dumps, and lists live.

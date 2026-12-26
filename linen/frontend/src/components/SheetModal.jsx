@@ -1,28 +1,63 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 
 export function SheetModal({ open, onClose, title, children, footer, maxWidth }) {
+  const [vp, setVp] = useState(null); // { height, offsetTop, keyboardOpen }
+
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setVp(null);
+      return;
+    }
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     const onKey = (e) => {
       if (e.key === 'Escape') onClose?.();
     };
     window.addEventListener('keydown', onKey);
+
+    const vv = window.visualViewport;
+    const syncViewport = () => {
+      if (!vv) return;
+      setVp({
+        height: Math.round(vv.height),
+        offsetTop: Math.round(vv.offsetTop),
+        keyboardOpen: window.innerHeight - vv.height > 120,
+      });
+    };
+    if (vv) {
+      syncViewport();
+      vv.addEventListener('resize', syncViewport);
+      vv.addEventListener('scroll', syncViewport);
+    }
+
     return () => {
       document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', onKey);
+      if (vv) {
+        vv.removeEventListener('resize', syncViewport);
+        vv.removeEventListener('scroll', syncViewport);
+      }
+      setVp(null);
     };
   }, [open, onClose]);
 
   if (!open) return null;
 
+  const sheetStyle = {
+    ...(maxWidth ? { maxWidth } : {}),
+    ...(vp?.keyboardOpen ? { maxHeight: `${Math.max(200, vp.height - 14)}px` } : {}),
+  };
+
   return (
-    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose?.()}>
+    <div
+      className={`modal-backdrop${vp?.keyboardOpen ? ' keyboard-open' : ''}`}
+      style={vp ? { top: `${vp.offsetTop}px`, height: `${vp.height}px`, bottom: 'auto' } : undefined}
+      onMouseDown={(e) => e.target === e.currentTarget && onClose?.()}
+    >
       <div
         className="modal-sheet"
-        style={maxWidth ? { maxWidth } : undefined}
+        style={Object.keys(sheetStyle).length ? sheetStyle : undefined}
         role="dialog"
         aria-modal="true"
         aria-label={title}
