@@ -335,18 +335,18 @@ def test_notification_settings_preview_scheduler_and_handoff(client):
     assert len(sent_log) == 2
 
     # Handoff logic: primary creating own task -> silent; assigning to partner -> pings partner
-    asyncio.run(maybe_send_handoff(s, "task", "Own task", "primary", None, False, "today", fake_dispatch))
+    asyncio.run(maybe_send_handoff(s, "task", "Own task", "primary", None, False, "today", dispatcher=fake_dispatch))
     assert len(sent_log) == 2
 
-    asyncio.run(maybe_send_handoff(s, "task", "Call plumber", "partner", "primary", False, "today", fake_dispatch))
+    asyncio.run(maybe_send_handoff(s, "task", "Call plumber", "partner", "primary", False, "today", dispatcher=fake_dispatch))
     assert len(sent_log) == 3
     assert sent_log[-1][0] == "mobile_app_partner"
 
-    asyncio.run(maybe_send_handoff(s, "task", "Pick up flowers", "primary", "partner", False, "today", fake_dispatch))
+    asyncio.run(maybe_send_handoff(s, "task", "Pick up flowers", "primary", "partner", False, "today", dispatcher=fake_dispatch))
     assert len(sent_log) == 4
     assert sent_log[-1][0] == "mobile_app_primary"
 
-    asyncio.run(maybe_send_handoff(s, "Groceries", "Berries", "shared", None, True, "lists", fake_dispatch))
+    asyncio.run(maybe_send_handoff(s, "Groceries", "Berries", "shared", None, True, "lists", dispatcher=fake_dispatch))
     assert len(sent_log) == 5
     assert sent_log[-1][3] == "https://tasks.example.com?tab=lists"
 
@@ -433,3 +433,99 @@ def test_vapid_keys_privacy_subscriptions_and_webpush_dispatch(client):
 
     # 6. Delete non-existent returns 404
     assert client.delete(f"/api/push/subscriptions/{created['id']}").status_code == 404
+
+
+def test_cloudflare_identity_resolution_and_anti_self_ping_handoff(client):
+    import asyncio
+    from linen.backend.services import maybe_send_handoff
+
+    # 1. Save member names and mixed-case login emails (normalized to lowercase)
+    s = client.patch(
+        "/api/settings",
+        json={
+            "primary_member_name": "Claire",
+            "partner_member_name": "Jordan",
+            "primary_member_email": "Claire@Example.com",
+            "partner_member_email": "Jordan@Example.com",
+            "primary_notify_service": "mobile_app_claire",
+            "partner_notify_service": "mobile_app_jordan",
+            "notify_handoff_enabled": True,
+            "notify_handoff_lists": True,
+        },
+    ).json()
+    assert s["primary_member_email"] == "claire@example.com"
+    assert s["partner_member_email"] == "jordan@example.com"
+
+    # 2. Bootstrap resolves current_user from Cf-Access-Authenticated-User-Email
+    b_primary = client.get(
+        "/api/bootstrap",
+        headers={"Cf-Access-Authenticated-User-Email": "CLAIRE@example.com"},
+    ).json()
+    assert b_primary["current_user"] == {
+        "email": "claire@example.com",
+        "member": "primary",
+        "name": "Claire",
+    }
+
+    b_partner = client.get(
+        "/api/bootstrap",
+        headers={"Cf-Access-Authenticated-User-Email": "jordan@example.com"},
+    ).json()
+    assert b_partner["current_user"] == {
+        "email": "jordan@example.com",
+        "member": "partner",
+        "name": "Jordan",
+    }
+
+    b_unknown = client.get(
+        "/api/bootstrap",
+        headers={"Cf-Access-Authenticated-User-Email": "guest@example.com"},
+    ).json()
+    assert b_unknown["current_user"] == {
+        "email": "guest@example.com",
+        "member": None,
+        "name": None,
+    }
+
+    b_none = client.get("/api/bootstrap").json()
+    assert b_none["current_user"] == {"email": None, "member": None, "name": None}
+
+    # 3. Anti-self-ping & bidirectional handoff routing
+    sent_log = []
+
+    async def fake_dispatch(svc, title, message, url=None, tag=None):
+        sent_log.append((svc, message))
+        return {"sent": True, "detail": "mocked"}
+
+    # Partner creates task for partner -> NO self-ping
+    asyncio.run(
+        maybe_send_handoff(s, "task", "Own task", "partner", None, False, "today", actor_member="partner", dispatcher=fake_dispatch)
+    )
+    assert sent_log == []
+
+    # Partner assigns task to primary -> pings Claire
+    asyncio.run(
+        maybe_send_handoff(s, "task", "Pick up mail", "primary", "partner", False, "today", actor_member="partner", dispatcher=fake_dispatch)
+    )
+    assert sent_log[-1][0] == "mobile_app_claire"
+    assert "Jordan assigned to Claire" in sent_log[-1][1]
+
+    # Primary assigns task to partner -> pings Jordan
+    asyncio.run(
+        maybe_send_handoff(s, "task", "Take out trash", "partner", "primary", False, "today", actor_member="primary", dispatcher=fake_dispatch)
+    )
+    assert sent_log[-1][0] == "mobile_app_jordan"
+    assert "Claire assigned to Jordan" in sent_log[-1][1]
+
+    # List additions notify the OTHER person
+    asyncio.run(
+        maybe_send_handoff(s, "Groceries", "Coffee beans", "shared", None, True, "lists", actor_member="primary", dispatcher=fake_dispatch)
+    )
+    assert sent_log[-1][0] == "mobile_app_jordan"
+    assert "Claire added to Groceries" in sent_log[-1][1]
+
+    asyncio.run(
+        maybe_send_handoff(s, "Groceries", "Avocados", "shared", None, True, "lists", actor_member="partner", dispatcher=fake_dispatch)
+    )
+    assert sent_log[-1][0] == "mobile_app_claire"
+    assert "Jordan added to Groceries" in sent_log[-1][1]

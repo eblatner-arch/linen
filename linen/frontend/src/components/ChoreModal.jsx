@@ -18,6 +18,7 @@ export default function ChoreModal({
   open,
   chore,
   settings,
+  currentUser,
   onClose,
   onCreate,
   onUpdate,
@@ -67,9 +68,9 @@ export default function ChoreModal({
     }
     setConfirmDelete(false);
     setNudgeOpen(false);
-    setNudgeTarget('partner');
+    setNudgeTarget(currentUser?.member === 'partner' ? 'primary' : 'partner');
     setNudgeMsg(chore ? `Whenever you have a minute: ${chore.title}` : '');
-  }, [open, chore]);
+  }, [open, chore, currentUser?.member]);
 
   const toggleDay = (d) => {
     setWeekdays((prev) =>

@@ -180,6 +180,8 @@ def init_db() -> None:
         defaults = {
             "primary_member_name": runtime["primary_member_name"],
             "partner_member_name": runtime["partner_member_name"],
+            "primary_member_email": "",
+            "partner_member_email": "",
             "timezone": runtime["timezone"],
             "primary_notify_service": runtime["primary_notify_service"],
             "partner_notify_service": runtime["partner_notify_service"],

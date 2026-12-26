@@ -298,7 +298,29 @@ def fetch_today_focus_minutes(conn: sqlite3.Connection, tz_name: str) -> int:
     return int(row["total"]) if row else 0
 
 
-def build_bootstrap(conn: sqlite3.Connection) -> dict[str, Any]:
+def resolve_actor(email_header: str | None, settings: dict[str, str]) -> dict[str, Any]:
+    email = (email_header or "").strip().lower()
+    primary_email = (settings.get("primary_member_email") or "").strip().lower()
+    partner_email = (settings.get("partner_member_email") or "").strip().lower()
+    if email and primary_email and email == primary_email:
+        return {
+            "email": email,
+            "member": "primary",
+            "name": settings.get("primary_member_name") or "Me",
+        }
+    if email and partner_email and email == partner_email:
+        return {
+            "email": email,
+            "member": "partner",
+            "name": settings.get("partner_member_name") or "Partner",
+        }
+    return {"email": email or None, "member": None, "name": None}
+
+
+def build_bootstrap(
+    conn: sqlite3.Connection,
+    current_user: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     settings = get_settings_dict(conn)
     tz_name = settings.get("timezone") or "America/New_York"
     now = local_now(tz_name)
@@ -319,6 +341,7 @@ def build_bootstrap(conn: sqlite3.Connection) -> dict[str, Any]:
 
     return {
         "settings": sanitize_settings_for_client(settings),
+        "current_user": current_user or {"email": None, "member": None, "name": None},
         "push_subscriptions": fetch_push_subscriptions(conn),
         "today": today_str,
         "server_time": now.isoformat(timespec="seconds"),
@@ -738,26 +761,60 @@ async def maybe_send_handoff(
     prev_owner: str | None = None,
     is_list: bool = False,
     tab: str = "today",
+    actor_member: str | None = None,
     dispatcher=None,
+    webpush_fn=None,
 ) -> list[dict[str, Any]]:
     if settings.get("notify_handoff_enabled", "0") != "1":
         return []
 
+    primary_name = settings.get("primary_member_name") or "Me"
+    partner_name = settings.get("partner_member_name") or "Partner"
+    actor_name = primary_name if actor_member == "primary" else partner_name if actor_member == "partner" else None
+
     if is_list:
         if settings.get("notify_handoff_lists", "0") != "1":
             return []
+        if actor_member == "partner":
+            target = "primary"
+            msg = f"{partner_name} added to {kind_label}: {item_title}"
+        elif actor_member == "primary":
+            target = "partner"
+            msg = f"{primary_name} added to {kind_label}: {item_title}"
+        else:
+            target = "partner"
+            msg = f"Added to {kind_label}: {item_title}"
         return await dispatch_to_target(
             settings,
-            "partner",
+            target,
             "Linen",
-            f"Added to {kind_label}: {item_title}",
+            msg,
             tab=tab,
             tag="linen-handoff-list",
             dispatcher=dispatcher,
+            webpush_fn=webpush_fn,
         )
 
-    primary_name = settings.get("primary_member_name") or "Me"
-    partner_name = settings.get("partner_member_name") or "Partner"
+    # Anti-self-ping: never notify the person who just made the change
+    if actor_member and new_owner == actor_member:
+        return []
+
+    if actor_member in ("primary", "partner"):
+        if new_owner in ("primary", "partner") and new_owner != prev_owner:
+            target_name = partner_name if new_owner == "partner" else primary_name
+            return await dispatch_to_target(
+                settings,
+                new_owner,
+                "Linen",
+                f"{actor_name} assigned to {target_name}: {item_title}",
+                tab=tab,
+                tag="linen-handoff",
+                dispatcher=dispatcher,
+                webpush_fn=webpush_fn,
+            )
+        return []
+
+    # Fallback when actor identity isn't linked yet
     if new_owner == "partner" and prev_owner != "partner":
         return await dispatch_to_target(
             settings,
@@ -767,6 +824,7 @@ async def maybe_send_handoff(
             tab=tab,
             tag="linen-handoff",
             dispatcher=dispatcher,
+            webpush_fn=webpush_fn,
         )
     if new_owner == "primary" and prev_owner in ("partner", "shared"):
         return await dispatch_to_target(
@@ -777,6 +835,7 @@ async def maybe_send_handoff(
             tab=tab,
             tag="linen-handoff",
             dispatcher=dispatcher,
+            webpush_fn=webpush_fn,
         )
     return []
 

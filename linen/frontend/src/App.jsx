@@ -392,7 +392,8 @@ export default function App() {
   const handleCompleteChore = async (chore) => {
     playTickTap();
     try {
-      await api.completeChore(chore.id, ownerFilter === 'partner' ? 'partner' : 'primary');
+      const actor = data.current_user?.member || (ownerFilter === 'partner' ? 'partner' : 'primary');
+      await api.completeChore(chore.id, actor);
       await refresh();
       pushToast(`${chore.title} — fresh again`, {
         label: 'Undo',
@@ -843,6 +844,7 @@ export default function App() {
         {tab === 'settings' && (
           <SettingsView
             settings={data.settings}
+            currentUser={data.current_user}
             pushSubscriptions={data.push_subscriptions || []}
             themeMode={themeMode}
             onChangeTheme={handleChangeTheme}
@@ -907,6 +909,7 @@ export default function App() {
         task={inspectorTask}
         defaultStatus={inspector.defaultStatus}
         settings={data.settings}
+        currentUser={data.current_user}
         onClose={() => setInspector((p) => ({ ...p, open: false }))}
         onCreate={handleCreateTask}
         onUpdate={handleUpdateTask}
@@ -923,6 +926,7 @@ export default function App() {
         open={choreModal.open}
         chore={choreModal.chore}
         settings={data.settings}
+        currentUser={data.current_user}
         onClose={() => setChoreModal({ open: false, chore: null })}
         onCreate={handleCreateChore}
         onUpdate={handleUpdateChore}

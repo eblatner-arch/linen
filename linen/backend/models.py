@@ -167,6 +167,8 @@ AppTab = Literal["today", "chores", "dump", "lists"]
 class SettingsPatch(BaseModel):
     primary_member_name: str | None = Field(default=None, min_length=1, max_length=40)
     partner_member_name: str | None = Field(default=None, min_length=1, max_length=40)
+    primary_member_email: str | None = Field(default=None, max_length=160)
+    partner_member_email: str | None = Field(default=None, max_length=160)
     timezone: str | None = None
     primary_notify_service: str | None = None
     partner_notify_service: str | None = None

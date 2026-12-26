@@ -8,6 +8,7 @@ export default function TaskInspector({
   mode = 'edit', // 'create' | 'edit'
   defaultStatus = 'today',
   settings,
+  currentUser,
   onClose,
   onCreate,
   onUpdate,
@@ -58,9 +59,9 @@ export default function TaskInspector({
     setNewSub('');
     setConfirmDelete(false);
     setNudgeOpen(false);
-    setNudgeTarget('partner');
+    setNudgeTarget(currentUser?.member === 'partner' ? 'primary' : 'partner');
     setNudgeMsg(task ? `Quick heads up: ${task.title}` : '');
-  }, [open, task, isCreate, defaultStatus]);
+  }, [open, task, isCreate, defaultStatus, currentUser?.member]);
 
   const handleSave = (e) => {
     e?.preventDefault();

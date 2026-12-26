@@ -259,7 +259,7 @@ export default function TodayView({
         <div>
           <div className="view-eyebrow">{formattedDate(todayStr)}</div>
           <h1 className="view-title">
-            {greetingForHour(hour)}, {primaryName}.
+            {greetingForHour(hour)}, {data.current_user?.name || primaryName}.
           </h1>
           <p className="view-whisper">
             {doneToday.length > 0 ? (

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.0
+- Added in-app **login email fields** directly beneath each household member's name in Settings (zero HAOS config edits required) to map Cloudflare Access Google SSO logins (`Cf-Access-Authenticated-User-Email`).
+- Auto-detects who is holding the phone: personalizes the Today greeting, auto-selects the right person when enabling Direct PWA Notifications, offers 1-tap **"Use for `<name>`"** linking for unrecognized logins, and defaults manual nudges to the *other* person.
+- Upgraded Handoff & Shared List alerts to be **anti-self-ping** and bidirectional (always notifying the other person when you add a grocery item or assign a task/chore).
+
 ## 1.2.1
 - Added side-by-side **Test `<Primary>`** and **Test `<Partner>`** direct PWA push notification buttons (with subscribed device counts) in Settings.
 

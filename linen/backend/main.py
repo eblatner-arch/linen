@@ -67,6 +67,7 @@ from .services import (
     maybe_send_handoff,
     parse_hhmm,
     pick_one_suggestion,
+    resolve_actor,
     run_scheduled_notifications_tick,
     sanitize_settings_for_client,
     send_ha_notification,
@@ -103,7 +104,11 @@ async def lifespan(_app: FastAPI):
             pass
 
 
-app = FastAPI(title="Linen — Daily Rhythm & Home", version="1.2.1", lifespan=lifespan)
+app = FastAPI(title="Linen — Daily Rhythm & Home", version="1.3.0", lifespan=lifespan)
+
+
+def _current_user(request: Request, settings: dict[str, str]) -> dict[str, Any]:
+    return resolve_actor(request.headers.get("cf-access-authenticated-user-email"), settings)
 
 
 def _tz(conn) -> str:
@@ -130,9 +135,10 @@ def health() -> dict[str, Any]:
 
 
 @app.get("/api/bootstrap")
-def bootstrap() -> dict[str, Any]:
+def bootstrap(request: Request) -> dict[str, Any]:
     with get_conn() as conn:
-        return build_bootstrap(conn)
+        settings = get_settings_dict(conn)
+        return build_bootstrap(conn, current_user=_current_user(request, settings))
 
 
 @app.get("/api/events")
@@ -174,7 +180,7 @@ def list_tasks(status: str | None = None, owner: str | None = None) -> list[dict
 
 
 @app.post("/api/tasks")
-async def create_task(body: TaskCreate) -> dict[str, Any]:
+async def create_task(body: TaskCreate, request: Request) -> dict[str, Any]:
     with get_conn() as conn:
         tz_name = _tz(conn)
         now_iso = local_now(tz_name).isoformat(timespec="seconds")
@@ -215,7 +221,16 @@ async def create_task(body: TaskCreate) -> dict[str, Any]:
         settings = get_settings_dict(conn)
     await _emit("tasks")
     try:
-        await maybe_send_handoff(settings, "task", created["title"], created["owner"], None, False, "today")
+        await maybe_send_handoff(
+            settings,
+            "task",
+            created["title"],
+            created["owner"],
+            None,
+            False,
+            "today",
+            actor_member=_current_user(request, settings)["member"],
+        )
     except Exception:
         pass
     return created
@@ -253,7 +268,7 @@ async def batch_dump(body: BatchDumpCreate) -> dict[str, Any]:
 
 
 @app.patch("/api/tasks/{task_id}")
-async def update_task(task_id: int, body: TaskPatch) -> dict[str, Any]:
+async def update_task(task_id: int, body: TaskPatch, request: Request) -> dict[str, Any]:
     with get_conn() as conn:
         existing = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
         if not existing:
@@ -291,7 +306,16 @@ async def update_task(task_id: int, body: TaskPatch) -> dict[str, Any]:
         settings = get_settings_dict(conn)
     await _emit("tasks")
     try:
-        await maybe_send_handoff(settings, "task", updated["title"], updated["owner"], prev_owner, False, "today")
+        await maybe_send_handoff(
+            settings,
+            "task",
+            updated["title"],
+            updated["owner"],
+            prev_owner,
+            False,
+            "today",
+            actor_member=_current_user(request, settings)["member"],
+        )
     except Exception:
         pass
     return updated
@@ -474,7 +498,7 @@ def list_chores(include_inactive: bool = False) -> list[dict[str, Any]]:
 
 
 @app.post("/api/chores")
-async def create_chore(body: ChoreCreate) -> dict[str, Any]:
+async def create_chore(body: ChoreCreate, request: Request) -> dict[str, Any]:
     with get_conn() as conn:
         tz_name = _tz(conn)
         now_iso = local_now(tz_name).isoformat(timespec="seconds")
@@ -508,14 +532,23 @@ async def create_chore(body: ChoreCreate) -> dict[str, Any]:
         settings = get_settings_dict(conn)
     await _emit("chores")
     try:
-        await maybe_send_handoff(settings, "chore", chore["title"], chore["owner"], None, False, "chores")
+        await maybe_send_handoff(
+            settings,
+            "chore",
+            chore["title"],
+            chore["owner"],
+            None,
+            False,
+            "chores",
+            actor_member=_current_user(request, settings)["member"],
+        )
     except Exception:
         pass
     return chore
 
 
 @app.patch("/api/chores/{chore_id}")
-async def update_chore(chore_id: int, body: ChorePatch) -> dict[str, Any]:
+async def update_chore(chore_id: int, body: ChorePatch, request: Request) -> dict[str, Any]:
     with get_conn() as conn:
         existing = conn.execute("SELECT * FROM chores WHERE id = ?", (chore_id,)).fetchone()
         if not existing:
@@ -565,7 +598,16 @@ async def update_chore(chore_id: int, body: ChorePatch) -> dict[str, Any]:
         settings = get_settings_dict(conn)
     await _emit("chores")
     try:
-        await maybe_send_handoff(settings, "chore", chore["title"], chore["owner"], prev_owner, False, "chores")
+        await maybe_send_handoff(
+            settings,
+            "chore",
+            chore["title"],
+            chore["owner"],
+            prev_owner,
+            False,
+            "chores",
+            actor_member=_current_user(request, settings)["member"],
+        )
     except Exception:
         pass
     return chore
@@ -877,7 +919,7 @@ async def delete_list(list_id: int) -> dict[str, Any]:
 
 
 @app.post("/api/lists/{list_id}/items")
-async def add_list_item(list_id: int, body: ListItemCreate) -> dict[str, Any]:
+async def add_list_item(list_id: int, body: ListItemCreate, request: Request) -> dict[str, Any]:
     with get_conn() as conn:
         list_row = conn.execute("SELECT id, name FROM lists WHERE id = ?", (list_id,)).fetchone()
         if not list_row:
@@ -898,7 +940,16 @@ async def add_list_item(list_id: int, body: ListItemCreate) -> dict[str, Any]:
         settings = get_settings_dict(conn)
     await _emit("lists")
     try:
-        await maybe_send_handoff(settings, list_row["name"], row["title"], row["owner"], None, True, "lists")
+        await maybe_send_handoff(
+            settings,
+            list_row["name"],
+            row["title"],
+            row["owner"],
+            None,
+            True,
+            "lists",
+            actor_member=_current_user(request, settings)["member"],
+        )
     except Exception:
         pass
     return row
@@ -1024,6 +1075,8 @@ async def patch_settings(body: SettingsPatch) -> dict[str, str]:
                 val = str(v).strip()
             if k == "timezone":
                 val = validate_timezone(val)
+            elif k in ("primary_member_email", "partner_member_email"):
+                val = val.lower()
             elif k.endswith("_notify_service") and val.startswith("notify."):
                 val = val[len("notify.") :]
             elif k == "notify_app_url":

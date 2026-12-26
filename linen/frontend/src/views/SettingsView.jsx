@@ -11,6 +11,7 @@ import { ConfirmModal } from '../components/SheetModal.jsx';
 
 export default function SettingsView({
   settings,
+  currentUser,
   pushSubscriptions = [],
   themeMode,
   onChangeTheme,
@@ -23,6 +24,8 @@ export default function SettingsView({
 }) {
   const [primaryName, setPrimaryName] = useState(settings?.primary_member_name || 'Me');
   const [partnerName, setPartnerName] = useState(settings?.partner_member_name || 'Partner');
+  const [primaryEmail, setPrimaryEmail] = useState(settings?.primary_member_email || '');
+  const [partnerEmail, setPartnerEmail] = useState(settings?.partner_member_email || '');
   const [timezone, setTimezone] = useState(settings?.timezone || 'America/New_York');
   const [primaryNotify, setPrimaryNotify] = useState(settings?.primary_notify_service || '');
   const [partnerNotify, setPartnerNotify] = useState(settings?.partner_notify_service || '');
@@ -45,7 +48,7 @@ export default function SettingsView({
   // Direct PWA Web Push state
   const pushEnv = useMemo(() => getPushEnvironment(), []);
   const [deviceEndpoint, setDeviceEndpoint] = useState(null);
-  const [enrollMember, setEnrollMember] = useState('primary');
+  const [enrollMember, setEnrollMember] = useState(currentUser?.member || 'primary');
   const [pushBusy, setPushBusy] = useState(false);
 
   useEffect(() => {
@@ -60,12 +63,18 @@ export default function SettingsView({
   );
 
   useEffect(() => {
-    if (currentSubRow) setEnrollMember(currentSubRow.member);
-  }, [currentSubRow]);
+    if (currentUser?.member) {
+      setEnrollMember(currentUser.member);
+    } else if (currentSubRow) {
+      setEnrollMember(currentSubRow.member);
+    }
+  }, [currentUser?.member, currentSubRow]);
 
   useEffect(() => {
     setPrimaryName(settings?.primary_member_name || 'Me');
     setPartnerName(settings?.partner_member_name || 'Partner');
+    setPrimaryEmail(settings?.primary_member_email || '');
+    setPartnerEmail(settings?.partner_member_email || '');
     setTimezone(settings?.timezone || 'America/New_York');
     setPrimaryNotify(settings?.primary_notify_service || '');
     setPartnerNotify(settings?.partner_notify_service || '');
@@ -85,6 +94,8 @@ export default function SettingsView({
     onSaveSettings({
       primary_member_name: primaryName.trim() || 'Me',
       partner_member_name: partnerName.trim() || 'Partner',
+      primary_member_email: primaryEmail.trim().toLowerCase(),
+      partner_member_email: partnerEmail.trim().toLowerCase(),
       timezone: timezone.trim() || 'America/New_York',
       primary_notify_service: primaryNotify.trim(),
       partner_notify_service: partnerNotify.trim(),
@@ -103,6 +114,17 @@ export default function SettingsView({
   const quickToggle = (field, nextVal, setter) => {
     setter(nextVal);
     onSaveSettings({ [field]: nextVal });
+  };
+
+  const linkCurrentEmail = (member) => {
+    if (!currentUser?.email) return;
+    if (member === 'partner') {
+      setPartnerEmail(currentUser.email);
+      onSaveSettings({ partner_member_email: currentUser.email });
+    } else {
+      setPrimaryEmail(currentUser.email);
+      onSaveSettings({ primary_member_email: currentUser.email });
+    }
   };
 
   const handlePreview = async (kind) => {
@@ -168,9 +190,6 @@ export default function SettingsView({
     }
   };
 
-  const primaryDeviceCount = pushSubscriptions.filter((s) => s.member === 'primary').length;
-  const partnerDeviceCount = pushSubscriptions.filter((s) => s.member === 'partner').length;
-
   const handleRemoveSub = async (subId) => {
     try {
       await api.deletePushSubscription(subId);
@@ -182,6 +201,9 @@ export default function SettingsView({
     }
   };
 
+  const primaryDeviceCount = pushSubscriptions.filter((s) => s.member === 'primary').length;
+  const partnerDeviceCount = pushSubscriptions.filter((s) => s.member === 'partner').length;
+
   return (
     <div>
       <div className="view-header">
@@ -189,7 +211,7 @@ export default function SettingsView({
           <div className="view-eyebrow">Preferences</div>
           <h1 className="view-title">Settings</h1>
           <p className="view-whisper">
-            Personalize names, direct PWA alerts, and gentle reminders.
+            Personalize household members, direct PWA alerts, and gentle reminders.
           </p>
         </div>
       </div>
@@ -200,170 +222,248 @@ export default function SettingsView({
             <h2 className="card-title">Household &amp; Notifications</h2>
           </div>
           <div className="card-body">
-            {/* Direct PWA Web Push (Opens Standalone App Directly) */}
-            <div className="notify-section-label" style={{ marginTop: 0 }}>
-              Direct PWA Notifications (Opens Linen Directly)
-            </div>
-            <div className="notify-rule">
-              <div className="notify-rule-head" style={{ flexWrap: 'wrap' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-                  <Smartphone size={18} color={currentSubRow ? 'var(--sage)' : 'var(--accent)'} />
-                  <div>
-                    <div className="notify-rule-title">
-                      {currentSubRow
-                        ? `Enabled on this device (${currentSubRow.device_label})`
-                        : 'Enable on this phone or browser'}
-                    </div>
-                    <div className="notify-rule-desc">
-                      {pushEnv.isIOS && !pushEnv.isStandalone
-                        ? 'On iPhone, tap Share → Add to Home Screen first, then open Linen from your Home Screen to turn on direct notifications.'
-                        : pushEnv.permission === 'denied'
-                          ? 'Notifications are blocked. Allow them in iOS Settings → Notifications → Linen, then return here.'
-                          : !pushEnv.supported
-                            ? 'This browser does not support Web Push notifications.'
-                            : 'Tapping a reminder opens the standalone Linen app directly to the right tab.'}
-                    </div>
+            <form onSubmit={handleSave}>
+              {/* Household Members — Name + Login Email directly underneath */}
+              <div className="notify-section-label" style={{ marginTop: 0 }}>
+                Household Members
+              </div>
+              <div className="field-row">
+                <div>
+                  <div className="field">
+                    <label className="field-label">Primary name</label>
+                    <input
+                      className="input"
+                      value={primaryName}
+                      onChange={(e) => setPrimaryName(e.target.value)}
+                    />
+                  </div>
+                  <div className="field">
+                    <label className="field-label">{primaryName} login email</label>
+                    <input
+                      type="email"
+                      className="input"
+                      value={primaryEmail}
+                      onChange={(e) => setPrimaryEmail(e.target.value)}
+                      placeholder="her@gmail.com"
+                    />
                   </div>
                 </div>
-                {currentSubRow && <span className="chip sage">Active</span>}
+                <div>
+                  <div className="field">
+                    <label className="field-label">Partner name</label>
+                    <input
+                      className="input"
+                      value={partnerName}
+                      onChange={(e) => setPartnerName(e.target.value)}
+                    />
+                  </div>
+                  <div className="field">
+                    <label className="field-label">{partnerName} login email</label>
+                    <input
+                      type="email"
+                      className="input"
+                      value={partnerEmail}
+                      onChange={(e) => setPartnerEmail(e.target.value)}
+                      placeholder="partner@gmail.com"
+                    />
+                  </div>
+                </div>
               </div>
 
-              {pushEnv.supported && pushEnv.permission !== 'denied' && (
-                <div className="notify-rule-controls">
-                  <div className="segmented">
-                    <button
-                      type="button"
-                      className={`seg-btn ${enrollMember === 'primary' ? 'active' : ''}`}
-                      style={{ padding: '4px 12px', fontSize: 12.5 }}
-                      onClick={() => {
-                        setEnrollMember('primary');
-                        if (currentSubRow && currentSubRow.member !== 'primary') {
-                          handleEnablePush('primary');
-                        }
-                      }}
-                    >
-                      For {primaryName}
-                    </button>
-                    <button
-                      type="button"
-                      className={`seg-btn ${enrollMember === 'partner' ? 'active' : ''}`}
-                      style={{ padding: '4px 12px', fontSize: 12.5 }}
-                      onClick={() => {
-                        setEnrollMember('partner');
-                        if (currentSubRow && currentSubRow.member !== 'partner') {
-                          handleEnablePush('partner');
-                        }
-                      }}
-                    >
-                      For {partnerName}
-                    </button>
-                  </div>
-
-                  <div style={{ display: 'flex', gap: 8, marginLeft: 'auto', flexWrap: 'wrap' }}>
-                    {currentSubRow ? (
-                      <>
-                        <button
-                          type="button"
-                          className="btn btn-soft btn-sm"
-                          onClick={() => handleTestSub(currentSubRow.id)}
-                        >
-                          <Bell size={13} /> Test Push
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-danger-soft btn-sm"
-                          disabled={pushBusy}
-                          onClick={handleDisableThisDevice}
-                        >
-                          <BellOff size={13} /> Turn Off
-                        </button>
-                      </>
-                    ) : (
+              {currentUser?.email && !currentUser?.member && (
+                <div className="notify-rule" style={{ marginTop: -4, marginBottom: 14 }}>
+                  <div className="notify-rule-head" style={{ flexWrap: 'wrap' }}>
+                    <span style={{ fontSize: 13, color: 'var(--ink-soft)' }}>
+                      Signed in as <strong>{currentUser.email}</strong> — link this login?
+                    </span>
+                    <div style={{ display: 'flex', gap: 6 }}>
                       <button
                         type="button"
-                        className="btn btn-primary btn-sm"
-                        disabled={pushBusy}
-                        onClick={() => handleEnablePush(enrollMember)}
+                        className="btn btn-soft btn-sm"
+                        onClick={() => linkCurrentEmail('primary')}
                       >
-                        <Bell size={13} /> {pushBusy ? 'Enabling…' : 'Enable on this device'}
+                        Use for {primaryName}
                       </button>
-                    )}
+                      <button
+                        type="button"
+                        className="btn btn-soft btn-sm"
+                        onClick={() => linkCurrentEmail('partner')}
+                      >
+                        Use for {partnerName}
+                      </button>
+                    </div>
                   </div>
                 </div>
               )}
 
-              <div className="notify-rule-controls" style={{ justifyContent: 'flex-start' }}>
-                <button
-                  type="button"
-                  className="btn btn-soft btn-sm"
-                  onClick={() => handleTestMemberPush('primary')}
-                >
-                  <Bell size={13} /> Test {primaryName}
-                  {primaryDeviceCount > 0 && (
-                    <span className="num" style={{ opacity: 0.72 }}>({primaryDeviceCount})</span>
-                  )}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-soft btn-sm"
-                  onClick={() => handleTestMemberPush('partner')}
-                >
-                  <Bell size={13} /> Test {partnerName}
-                  {partnerDeviceCount > 0 && (
-                    <span className="num" style={{ opacity: 0.72 }}>({partnerDeviceCount})</span>
-                  )}
-                </button>
+              {/* Direct PWA Web Push (Opens Standalone App Directly) */}
+              <div className="notify-section-label">
+                Direct PWA Notifications (Opens Linen Directly)
               </div>
-
-              {pushSubscriptions.length > 0 && (
-                <div style={{ marginTop: 12, borderTop: '1px solid var(--hairline)', paddingTop: 10 }}>
-                  <div className="field-label" style={{ marginBottom: 6 }}>
-                    Registered devices ({pushSubscriptions.length})
+              <div className="notify-rule">
+                <div className="notify-rule-head" style={{ flexWrap: 'wrap' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                    <Smartphone size={18} color={currentSubRow ? 'var(--sage)' : 'var(--accent)'} />
+                    <div>
+                      <div className="notify-rule-title">
+                        {currentSubRow
+                          ? `Enabled on this device (${currentSubRow.device_label})`
+                          : 'Enable on this phone or browser'}
+                      </div>
+                      <div className="notify-rule-desc">
+                        {pushEnv.isIOS && !pushEnv.isStandalone
+                          ? 'On iPhone, tap Share → Add to Home Screen first, then open Linen from your Home Screen to turn on direct notifications.'
+                          : pushEnv.permission === 'denied'
+                            ? 'Notifications are blocked. Allow them in iOS Settings → Notifications → Linen, then return here.'
+                            : !pushEnv.supported
+                              ? 'This browser does not support Web Push notifications.'
+                              : 'Tapping a reminder opens the standalone Linen app directly to the right tab.'}
+                      </div>
+                    </div>
                   </div>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                    {pushSubscriptions.map((sub) => (
-                      <div
-                        key={sub.id}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          gap: 8,
-                          fontSize: 13,
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    {currentUser?.name && (
+                      <span className="chip fig">Signed in as {currentUser.name}</span>
+                    )}
+                    {currentSubRow && <span className="chip sage">Active</span>}
+                  </div>
+                </div>
+
+                {pushEnv.supported && pushEnv.permission !== 'denied' && (
+                  <div className="notify-rule-controls">
+                    <div className="segmented">
+                      <button
+                        type="button"
+                        className={`seg-btn ${enrollMember === 'primary' ? 'active' : ''}`}
+                        style={{ padding: '4px 12px', fontSize: 12.5 }}
+                        onClick={() => {
+                          setEnrollMember('primary');
+                          if (currentSubRow && currentSubRow.member !== 'primary') {
+                            handleEnablePush('primary');
+                          }
                         }}
                       >
-                        <span>
-                          <strong>{sub.device_label || 'Device'}</strong>{' '}
-                          <span className="chip" style={{ marginLeft: 4 }}>
-                            {sub.member === 'partner' ? partnerName : primaryName}
-                          </span>
-                        </span>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-soft"
-                            onClick={() => handleTestSub(sub.id)}
-                          >
-                            Test
-                          </button>
-                          <button
-                            type="button"
-                            className="icon-btn"
-                            style={{ width: 28, height: 28, color: 'var(--clay)' }}
-                            onClick={() => handleRemoveSub(sub.id)}
-                            aria-label="Remove device"
-                          >
-                            <Trash2 size={13} />
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
+                        For {primaryName}
+                      </button>
+                      <button
+                        type="button"
+                        className={`seg-btn ${enrollMember === 'partner' ? 'active' : ''}`}
+                        style={{ padding: '4px 12px', fontSize: 12.5 }}
+                        onClick={() => {
+                          setEnrollMember('partner');
+                          if (currentSubRow && currentSubRow.member !== 'partner') {
+                            handleEnablePush('partner');
+                          }
+                        }}
+                      >
+                        For {partnerName}
+                      </button>
+                    </div>
 
-            <form onSubmit={handleSave}>
+                    <div style={{ display: 'flex', gap: 8, marginLeft: 'auto', flexWrap: 'wrap' }}>
+                      {currentSubRow ? (
+                        <>
+                          <button
+                            type="button"
+                            className="btn btn-soft btn-sm"
+                            onClick={() => handleTestSub(currentSubRow.id)}
+                          >
+                            <Bell size={13} /> Test Push
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-danger-soft btn-sm"
+                            disabled={pushBusy}
+                            onClick={handleDisableThisDevice}
+                          >
+                            <BellOff size={13} /> Turn Off
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          disabled={pushBusy}
+                          onClick={() => handleEnablePush(enrollMember)}
+                        >
+                          <Bell size={13} /> {pushBusy ? 'Enabling…' : 'Enable on this device'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                <div className="notify-rule-controls" style={{ justifyContent: 'flex-start' }}>
+                  <button
+                    type="button"
+                    className="btn btn-soft btn-sm"
+                    onClick={() => handleTestMemberPush('primary')}
+                  >
+                    <Bell size={13} /> Test {primaryName}
+                    {primaryDeviceCount > 0 && (
+                      <span className="num" style={{ opacity: 0.72 }}>({primaryDeviceCount})</span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-soft btn-sm"
+                    onClick={() => handleTestMemberPush('partner')}
+                  >
+                    <Bell size={13} /> Test {partnerName}
+                    {partnerDeviceCount > 0 && (
+                      <span className="num" style={{ opacity: 0.72 }}>({partnerDeviceCount})</span>
+                    )}
+                  </button>
+                </div>
+
+                {pushSubscriptions.length > 0 && (
+                  <div style={{ marginTop: 12, borderTop: '1px solid var(--hairline)', paddingTop: 10 }}>
+                    <div className="field-label" style={{ marginBottom: 6 }}>
+                      Registered devices ({pushSubscriptions.length})
+                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      {pushSubscriptions.map((sub) => (
+                        <div
+                          key={sub.id}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 8,
+                            fontSize: 13,
+                          }}
+                        >
+                          <span>
+                            <strong>{sub.device_label || 'Device'}</strong>{' '}
+                            <span className="chip" style={{ marginLeft: 4 }}>
+                              {sub.member === 'partner' ? partnerName : primaryName}
+                            </span>
+                          </span>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-soft"
+                              onClick={() => handleTestSub(sub.id)}
+                            >
+                              Test
+                            </button>
+                            <button
+                              type="button"
+                              className="icon-btn"
+                              style={{ width: 28, height: 28, color: 'var(--clay)' }}
+                              onClick={() => handleRemoveSub(sub.id)}
+                              aria-label="Remove device"
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+
               <div className="notify-section-label">Scheduled Gentle Reminders</div>
 
               {/* Morning Check-In */}
@@ -476,7 +576,7 @@ export default function SettingsView({
                   <div>
                     <div className="notify-rule-title">Task &amp; chore assignments</div>
                     <div className="notify-rule-desc">
-                      Pings {partnerName} when assigned to them, or {primaryName} when handed back.
+                      Automatically pings the other person when you assign something to them (never pings yourself).
                     </div>
                   </div>
                   <button
@@ -492,7 +592,7 @@ export default function SettingsView({
                 {handoffEnabled && (
                   <div className="notify-rule-controls" style={{ justifyContent: 'space-between' }}>
                     <span style={{ fontSize: 13, color: 'var(--ink-soft)' }}>
-                      Also notify {partnerName} when new items are added to shared lists
+                      Also notify the other person when items are added to shared lists
                     </span>
                     <button
                       type="button"
@@ -506,26 +606,7 @@ export default function SettingsView({
                 )}
               </div>
 
-              <div className="notify-section-label">Household Names &amp; Optional HA Fallback</div>
-              <div className="field-row">
-                <div className="field">
-                  <label className="field-label">Primary name</label>
-                  <input
-                    className="input"
-                    value={primaryName}
-                    onChange={(e) => setPrimaryName(e.target.value)}
-                  />
-                </div>
-                <div className="field">
-                  <label className="field-label">Partner name</label>
-                  <input
-                    className="input"
-                    value={partnerName}
-                    onChange={(e) => setPartnerName(e.target.value)}
-                  />
-                </div>
-              </div>
-
+              <div className="notify-section-label">Timezone &amp; Optional HA Fallback</div>
               <div className="field-row">
                 <div className="field">
                   <label className="field-label">Timezone</label>
