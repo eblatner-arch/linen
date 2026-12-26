@@ -1,0 +1,1071 @@
+"""FastAPI entrypoint for Linen — Daily Rhythm & Home."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import mimetypes
+from contextlib import asynccontextmanager
+from datetime import timedelta
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+
+from .config import validate_timezone
+from .db import get_conn, init_db
+from .models import (
+    BatchDumpCreate,
+    ChoreCompleteRequest,
+    ChoreCreate,
+    ChorePatch,
+    FocusSessionCreate,
+    FocusSessionPatch,
+    ListCreate,
+    ListItemCreate,
+    ListItemPatch,
+    ListPatch,
+    MoveToListRequest,
+    NotifyNudgeRequest,
+    NotifyTestRequest,
+    PromoteChoreRequest,
+    RoutineCreate,
+    RoutinePatch,
+    RoutineStepCreate,
+    RoutineStepPatch,
+    SettingsPatch,
+    SubtaskCreate,
+    SubtaskPatch,
+    TaskCreate,
+    TaskPatch,
+)
+from .services import (
+    EventBroker,
+    build_bootstrap,
+    compute_next_due_date,
+    day_key_for_routine,
+    enrich_chore,
+    fetch_chores,
+    fetch_lists,
+    fetch_routines,
+    fetch_tasks,
+    fetch_today_focus_minutes,
+    get_settings_dict,
+    local_now,
+    local_today,
+    pick_one_suggestion,
+    send_ha_notification,
+)
+
+broker = EventBroker()
+FRONTEND_DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    init_db()
+    yield
+
+
+app = FastAPI(title="Linen — Daily Rhythm & Home", version="1.0.0", lifespan=lifespan)
+
+
+def _tz(conn) -> str:
+    return get_settings_dict(conn).get("timezone") or "America/New_York"
+
+
+async def _emit(entity: str) -> None:
+    await broker.publish("change", {"entity": entity})
+
+
+# ---------- Health, Bootstrap & Live Events ----------
+
+
+@app.get("/api/health")
+def health() -> dict[str, Any]:
+    with get_conn() as conn:
+        tz_name = _tz(conn)
+        return {
+            "status": "ok",
+            "version": app.version,
+            "timezone": tz_name,
+            "server_time": local_now(tz_name).isoformat(timespec="seconds"),
+        }
+
+
+@app.get("/api/bootstrap")
+def bootstrap() -> dict[str, Any]:
+    with get_conn() as conn:
+        return build_bootstrap(conn)
+
+
+@app.get("/api/events")
+async def sse_events(request: Request):
+    queue = broker.subscribe()
+
+    async def stream():
+        try:
+            yield "retry: 3000\n\n"
+            while True:
+                if await request.is_disconnected():
+                    break
+                try:
+                    msg = await asyncio.wait_for(queue.get(), timeout=25.0)
+                    yield f"event: update\ndata: {msg}\n\n"
+                except asyncio.TimeoutError:
+                    yield ": keepalive\n\n"
+        finally:
+            broker.unsubscribe(queue)
+
+    return StreamingResponse(
+        stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+# ---------- Tasks & Brain Dump ----------
+
+
+@app.get("/api/tasks")
+def list_tasks(status: str | None = None, owner: str | None = None) -> list[dict[str, Any]]:
+    with get_conn() as conn:
+        return fetch_tasks(conn, status=status, owner=owner)
+
+
+@app.post("/api/tasks")
+async def create_task(body: TaskCreate) -> dict[str, Any]:
+    with get_conn() as conn:
+        tz_name = _tz(conn)
+        now_iso = local_now(tz_name).isoformat(timespec="seconds")
+        due_date = body.due_date or (local_today(tz_name).isoformat() if body.status == "today" else None)
+        max_sort = conn.execute(
+            "SELECT COALESCE(MAX(sort_order), 0) AS m FROM tasks WHERE status = ?",
+            (body.status,),
+        ).fetchone()["m"]
+        completed_at = now_iso if body.status == "done" else None
+        cur = conn.execute(
+            """INSERT INTO tasks
+               (title, notes, status, is_top3, energy, est_minutes, owner, due_date, sort_order, completed_at, created_at, updated_at, is_sample)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)""",
+            (
+                body.title.strip(),
+                body.notes.strip(),
+                body.status,
+                1 if body.is_top3 and body.status == "today" else 0,
+                body.energy,
+                body.est_minutes,
+                body.owner,
+                due_date,
+                int(max_sort) + 1,
+                completed_at,
+                now_iso,
+                now_iso,
+            ),
+        )
+        tid = cur.lastrowid
+        for idx, sub_title in enumerate(body.subtasks):
+            clean_sub = sub_title.strip()
+            if clean_sub:
+                conn.execute(
+                    "INSERT INTO subtasks(task_id, title, is_done, sort_order) VALUES (?, ?, 0, ?)",
+                    (tid, clean_sub, idx + 1),
+                )
+        created = [t for t in fetch_tasks(conn) if t["id"] == tid][0]
+    await _emit("tasks")
+    return created
+
+
+@app.post("/api/tasks/batch-dump")
+async def batch_dump(body: BatchDumpCreate) -> dict[str, Any]:
+    lines = []
+    for raw in body.text.splitlines():
+        cleaned = raw.strip().lstrip("-*•·").strip()
+        if cleaned:
+            lines.append(cleaned[:240])
+    if not lines:
+        raise HTTPException(status_code=400, detail="Nothing to capture yet.")
+
+    created_ids: list[int] = []
+    with get_conn() as conn:
+        tz_name = _tz(conn)
+        now_iso = local_now(tz_name).isoformat(timespec="seconds")
+        max_sort = conn.execute(
+            "SELECT COALESCE(MAX(sort_order), 0) AS m FROM tasks WHERE status = 'inbox'"
+        ).fetchone()["m"]
+        for idx, line in enumerate(lines):
+            cur = conn.execute(
+                """INSERT INTO tasks
+                   (title, notes, status, is_top3, energy, est_minutes, owner, sort_order, created_at, updated_at, is_sample)
+                   VALUES (?, '', 'inbox', 0, ?, 15, ?, ?, ?, ?, 0)""",
+                (line, body.energy, body.owner, int(max_sort) + idx + 1, now_iso, now_iso),
+            )
+            created_ids.append(cur.lastrowid)
+        all_tasks = fetch_tasks(conn, status="inbox")
+        created = [t for t in all_tasks if t["id"] in set(created_ids)]
+    await _emit("tasks")
+    return {"count": len(created), "tasks": created}
+
+
+@app.patch("/api/tasks/{task_id}")
+async def update_task(task_id: int, body: TaskPatch) -> dict[str, Any]:
+    with get_conn() as conn:
+        existing = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+        if not existing:
+            raise HTTPException(status_code=404, detail="Task not found")
+        tz_name = _tz(conn)
+        now_iso = local_now(tz_name).isoformat(timespec="seconds")
+        data = body.model_dump(exclude_unset=True)
+
+        title = data.get("title", existing["title"]).strip() if "title" in data else existing["title"]
+        notes = data.get("notes", existing["notes"]).strip() if "notes" in data else existing["notes"]
+        status = data.get("status", existing["status"])
+        is_top3 = int(bool(data["is_top3"])) if "is_top3" in data else int(existing["is_top3"])
+        energy = data.get("energy", existing["energy"])
+        est_minutes = data.get("est_minutes", existing["est_minutes"])
+        owner = data.get("owner", existing["owner"])
+        due_date = data.get("due_date", existing["due_date"])
+        sort_order = data.get("sort_order", existing["sort_order"])
+
+        if status != "today":
+            is_top3 = 0
+        if status == "done":
+            completed_at = existing["completed_at"] or now_iso
+        else:
+            completed_at = None
+
+        conn.execute(
+            """UPDATE tasks
+               SET title=?, notes=?, status=?, is_top3=?, energy=?, est_minutes=?,
+                   owner=?, due_date=?, sort_order=?, completed_at=?, updated_at=?
+               WHERE id=?""",
+            (title, notes, status, is_top3, energy, est_minutes, owner, due_date, sort_order, completed_at, now_iso, task_id),
+        )
+        updated = [t for t in fetch_tasks(conn) if t["id"] == task_id][0]
+    await _emit("tasks")
+    return updated
+
+
+@app.delete("/api/tasks/{task_id}")
+async def delete_task(task_id: int) -> dict[str, Any]:
+    with get_conn() as conn:
+        cur = conn.execute("DELETE FROM tasks WHERE id = ?", (task_id,))
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Task not found")
+    await _emit("tasks")
+    return {"deleted": True, "id": task_id}
+
+
+@app.post("/api/tasks/{task_id}/push-tomorrow")
+async def push_tomorrow(task_id: int) -> dict[str, Any]:
+    with get_conn() as conn:
+        existing = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+        if not existing:
+            raise HTTPException(status_code=404, detail="Task not found")
+        tz_name = _tz(conn)
+        now_iso = local_now(tz_name).isoformat(timespec="seconds")
+        tomorrow = (local_today(tz_name) + timedelta(days=1)).isoformat()
+        conn.execute(
+            """UPDATE tasks
+               SET status='inbox', is_top3=0, due_date=?, completed_at=NULL, updated_at=?
+               WHERE id=?""",
+            (tomorrow, now_iso, task_id),
+        )
+        updated = [t for t in fetch_tasks(conn) if t["id"] == task_id][0]
+    await _emit("tasks")
+    return updated
+
+
+@app.post("/api/tasks/{task_id}/promote-chore")
+async def promote_task_to_chore(task_id: int, body: PromoteChoreRequest) -> dict[str, Any]:
+    with get_conn() as conn:
+        existing = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+        if not existing:
+            raise HTTPException(status_code=404, detail="Task not found")
+        tz_name = _tz(conn)
+        now_iso = local_now(tz_name).isoformat(timespec="seconds")
+        today = local_today(tz_name)
+        wdays = sorted({int(d) % 7 for d in body.weekdays})
+        next_due = (
+            compute_next_due_date("fixed_weekdays", body.interval_days, wdays, today, inclusive_weekday=True)
+            if body.cadence_type == "fixed_weekdays"
+            else today
+        )
+        cur = conn.execute(
+            """INSERT INTO chores
+               (title, room, notes, cadence_type, interval_days, weekdays_json, energy, est_minutes, owner, next_due_date, is_active, created_at, is_sample)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 0)""",
+            (
+                existing["title"],
+                body.room.strip() or "General",
+                existing["notes"] or "",
+                body.cadence_type,
+                body.interval_days,
+                json.dumps(wdays),
+                existing["energy"],
+                existing["est_minutes"] or 10,
+                body.owner or existing["owner"],
+                next_due.isoformat(),
+                now_iso,
+            ),
+        )
+        chore_row = conn.execute("SELECT * FROM chores WHERE id = ?", (cur.lastrowid,)).fetchone()
+        conn.execute("DELETE FROM tasks WHERE id = ?", (task_id,))
+        chore = enrich_chore(chore_row, tz_name)
+    await _emit("chores")
+    return {"chore": chore, "removed_task_id": task_id}
+
+
+@app.post("/api/tasks/{task_id}/move-to-list")
+async def move_task_to_list(task_id: int, body: MoveToListRequest) -> dict[str, Any]:
+    with get_conn() as conn:
+        task = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+        if not task:
+            raise HTTPException(status_code=404, detail="Task not found")
+        lst = conn.execute("SELECT * FROM lists WHERE id = ?", (body.list_id,)).fetchone()
+        if not lst:
+            raise HTTPException(status_code=404, detail="List not found")
+        tz_name = _tz(conn)
+        now_iso = local_now(tz_name).isoformat(timespec="seconds")
+        max_sort = conn.execute(
+            "SELECT COALESCE(MAX(sort_order), 0) AS m FROM list_items WHERE list_id = ?",
+            (body.list_id,),
+        ).fetchone()["m"]
+        cur = conn.execute(
+            """INSERT INTO list_items(list_id, title, note, owner, is_checked, sort_order, created_at)
+               VALUES (?, ?, ?, ?, 0, ?, ?)""",
+            (body.list_id, task["title"], task["notes"] or "", task["owner"], int(max_sort) + 1, now_iso),
+        )
+        if not body.keep_task:
+            conn.execute("DELETE FROM tasks WHERE id = ?", (task_id,))
+        item = dict(conn.execute("SELECT * FROM list_items WHERE id = ?", (cur.lastrowid,)).fetchone())
+        item["is_checked"] = bool(item["is_checked"])
+    await _emit("lists")
+    return {"item": item, "removed_task_id": None if body.keep_task else task_id}
+
+
+# ---------- Subtasks ----------
+
+
+@app.post("/api/tasks/{task_id}/subtasks")
+async def add_subtask(task_id: int, body: SubtaskCreate) -> dict[str, Any]:
+    with get_conn() as conn:
+        task = conn.execute("SELECT id FROM tasks WHERE id = ?", (task_id,)).fetchone()
+        if not task:
+            raise HTTPException(status_code=404, detail="Task not found")
+        max_sort = conn.execute(
+            "SELECT COALESCE(MAX(sort_order), 0) AS m FROM subtasks WHERE task_id = ?",
+            (task_id,),
+        ).fetchone()["m"]
+        cur = conn.execute(
+            "INSERT INTO subtasks(task_id, title, is_done, sort_order) VALUES (?, ?, 0, ?)",
+            (task_id, body.title.strip(), int(max_sort) + 1),
+        )
+        row = dict(conn.execute("SELECT * FROM subtasks WHERE id = ?", (cur.lastrowid,)).fetchone())
+        row["is_done"] = bool(row["is_done"])
+    await _emit("tasks")
+    return row
+
+
+@app.patch("/api/subtasks/{subtask_id}")
+async def update_subtask(subtask_id: int, body: SubtaskPatch) -> dict[str, Any]:
+    with get_conn() as conn:
+        existing = conn.execute("SELECT * FROM subtasks WHERE id = ?", (subtask_id,)).fetchone()
+        if not existing:
+            raise HTTPException(status_code=404, detail="Subtask not found")
+        data = body.model_dump(exclude_unset=True)
+        title = data["title"].strip() if "title" in data else existing["title"]
+        is_done = int(bool(data["is_done"])) if "is_done" in data else int(existing["is_done"])
+        sort_order = data.get("sort_order", existing["sort_order"])
+        conn.execute(
+            "UPDATE subtasks SET title=?, is_done=?, sort_order=? WHERE id=?",
+            (title, is_done, sort_order, subtask_id),
+        )
+        row = dict(conn.execute("SELECT * FROM subtasks WHERE id = ?", (subtask_id,)).fetchone())
+        row["is_done"] = bool(row["is_done"])
+    await _emit("tasks")
+    return row
+
+
+@app.delete("/api/subtasks/{subtask_id}")
+async def delete_subtask(subtask_id: int) -> dict[str, Any]:
+    with get_conn() as conn:
+        cur = conn.execute("DELETE FROM subtasks WHERE id = ?", (subtask_id,))
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Subtask not found")
+    await _emit("tasks")
+    return {"deleted": True, "id": subtask_id}
+
+
+# ---------- Decision Helper ----------
+
+
+@app.get("/api/pick-one")
+def pick_one(
+    energy: str | None = None,
+    owner: str | None = None,
+    exclude: str | None = Query(default=None, description="Comma-separated keys like task:1,chore:2"),
+) -> dict[str, Any]:
+    exclude_keys = {k.strip() for k in (exclude or "").split(",") if k.strip()}
+    with get_conn() as conn:
+        tz_name = _tz(conn)
+        item = pick_one_suggestion(conn, tz_name, energy=energy, owner=owner, exclude_keys=exclude_keys)
+        return {"item": item}
+
+
+# ---------- Chores ----------
+
+
+@app.get("/api/chores")
+def list_chores(include_inactive: bool = False) -> list[dict[str, Any]]:
+    with get_conn() as conn:
+        return fetch_chores(conn, _tz(conn), include_inactive=include_inactive)
+
+
+@app.post("/api/chores")
+async def create_chore(body: ChoreCreate) -> dict[str, Any]:
+    with get_conn() as conn:
+        tz_name = _tz(conn)
+        now_iso = local_now(tz_name).isoformat(timespec="seconds")
+        today = local_today(tz_name)
+        wdays = sorted({int(d) % 7 for d in body.weekdays})
+        next_due = (
+            compute_next_due_date("fixed_weekdays", body.interval_days, wdays, today, inclusive_weekday=True)
+            if body.cadence_type == "fixed_weekdays"
+            else today
+        )
+        cur = conn.execute(
+            """INSERT INTO chores
+               (title, room, notes, cadence_type, interval_days, weekdays_json, energy, est_minutes, owner, next_due_date, is_active, created_at, is_sample)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 0)""",
+            (
+                body.title.strip(),
+                body.room.strip() or "General",
+                body.notes.strip(),
+                body.cadence_type,
+                body.interval_days,
+                json.dumps(wdays),
+                body.energy,
+                body.est_minutes,
+                body.owner,
+                next_due.isoformat(),
+                now_iso,
+            ),
+        )
+        row = conn.execute("SELECT * FROM chores WHERE id = ?", (cur.lastrowid,)).fetchone()
+        chore = enrich_chore(row, tz_name)
+    await _emit("chores")
+    return chore
+
+
+@app.patch("/api/chores/{chore_id}")
+async def update_chore(chore_id: int, body: ChorePatch) -> dict[str, Any]:
+    with get_conn() as conn:
+        existing = conn.execute("SELECT * FROM chores WHERE id = ?", (chore_id,)).fetchone()
+        if not existing:
+            raise HTTPException(status_code=404, detail="Chore not found")
+        tz_name = _tz(conn)
+        data = body.model_dump(exclude_unset=True)
+        title = data["title"].strip() if "title" in data else existing["title"]
+        room = data["room"].strip() if "room" in data else existing["room"]
+        notes = data["notes"].strip() if "notes" in data else existing["notes"]
+        cadence_type = data.get("cadence_type", existing["cadence_type"])
+        interval_days = data.get("interval_days", existing["interval_days"])
+        if "weekdays" in data and data["weekdays"] is not None:
+            wdays = sorted({int(d) % 7 for d in data["weekdays"]})
+            weekdays_json = json.dumps(wdays)
+        else:
+            weekdays_json = existing["weekdays_json"]
+            wdays = json.loads(weekdays_json or "[]")
+        energy = data.get("energy", existing["energy"])
+        est_minutes = data.get("est_minutes", existing["est_minutes"])
+        owner = data.get("owner", existing["owner"])
+        is_active = int(bool(data["is_active"])) if "is_active" in data else int(existing["is_active"])
+
+        # Recalculate next_due_date if cadence changed
+        next_due = existing["next_due_date"]
+        if any(k in data for k in ("cadence_type", "interval_days", "weekdays")):
+            ref = local_today(tz_name)
+            if existing["last_completed_at"]:
+                ref = _safe_date(existing["last_completed_at"], tz_name) or ref
+                next_due = compute_next_due_date(cadence_type, interval_days, wdays, ref).isoformat()
+            else:
+                next_due = (
+                    compute_next_due_date("fixed_weekdays", interval_days, wdays, ref, inclusive_weekday=True).isoformat()
+                    if cadence_type == "fixed_weekdays"
+                    else ref.isoformat()
+                )
+
+        conn.execute(
+            """UPDATE chores
+               SET title=?, room=?, notes=?, cadence_type=?, interval_days=?, weekdays_json=?,
+                   energy=?, est_minutes=?, owner=?, next_due_date=?, is_active=?
+               WHERE id=?""",
+            (title, room, notes, cadence_type, interval_days, weekdays_json, energy, est_minutes, owner, next_due, is_active, chore_id),
+        )
+        row = conn.execute("SELECT * FROM chores WHERE id = ?", (chore_id,)).fetchone()
+        chore = enrich_chore(row, tz_name)
+    await _emit("chores")
+    return chore
+
+
+def _safe_date(iso_str: str, tz_name: str):
+    from .services import _parse_iso_date
+    return _parse_iso_date(iso_str, tz_name)
+
+
+@app.delete("/api/chores/{chore_id}")
+async def delete_chore(chore_id: int) -> dict[str, Any]:
+    with get_conn() as conn:
+        cur = conn.execute("DELETE FROM chores WHERE id = ?", (chore_id,))
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Chore not found")
+    await _emit("chores")
+    return {"deleted": True, "id": chore_id}
+
+
+@app.post("/api/chores/{chore_id}/complete")
+async def complete_chore(chore_id: int, body: ChoreCompleteRequest | None = None) -> dict[str, Any]:
+    req = body or ChoreCompleteRequest()
+    with get_conn() as conn:
+        existing = conn.execute("SELECT * FROM chores WHERE id = ?", (chore_id,)).fetchone()
+        if not existing:
+            raise HTTPException(status_code=404, detail="Chore not found")
+        tz_name = _tz(conn)
+        now = local_now(tz_name)
+        now_iso = now.isoformat(timespec="seconds")
+        wdays = json.loads(existing["weekdays_json"] or "[]")
+        next_due = compute_next_due_date(
+            existing["cadence_type"],
+            existing["interval_days"],
+            wdays,
+            now.date(),
+            inclusive_weekday=False,
+        )
+        conn.execute(
+            "INSERT INTO chore_logs(chore_id, completed_at, completed_by) VALUES (?, ?, ?)",
+            (chore_id, now_iso, req.completed_by),
+        )
+        conn.execute(
+            """UPDATE chores
+               SET last_completed_at=?, last_completed_by=?, next_due_date=?
+               WHERE id=?""",
+            (now_iso, req.completed_by, next_due.isoformat(), chore_id),
+        )
+        row = conn.execute("SELECT * FROM chores WHERE id = ?", (chore_id,)).fetchone()
+        chore = enrich_chore(row, tz_name)
+    await _emit("chores")
+    return chore
+
+
+@app.post("/api/chores/{chore_id}/undo")
+async def undo_chore(chore_id: int) -> dict[str, Any]:
+    with get_conn() as conn:
+        existing = conn.execute("SELECT * FROM chores WHERE id = ?", (chore_id,)).fetchone()
+        if not existing:
+            raise HTTPException(status_code=404, detail="Chore not found")
+        tz_name = _tz(conn)
+        latest = conn.execute(
+            "SELECT * FROM chore_logs WHERE chore_id = ? ORDER BY id DESC LIMIT 1",
+            (chore_id,),
+        ).fetchone()
+        if latest:
+            conn.execute("DELETE FROM chore_logs WHERE id = ?", (latest["id"],))
+        prev = conn.execute(
+            "SELECT * FROM chore_logs WHERE chore_id = ? ORDER BY id DESC LIMIT 1",
+            (chore_id,),
+        ).fetchone()
+        wdays = json.loads(existing["weekdays_json"] or "[]")
+        if prev:
+            prev_date = _safe_date(prev["completed_at"], tz_name) or local_today(tz_name)
+            next_due = compute_next_due_date(existing["cadence_type"], existing["interval_days"], wdays, prev_date)
+            conn.execute(
+                "UPDATE chores SET last_completed_at=?, last_completed_by=?, next_due_date=? WHERE id=?",
+                (prev["completed_at"], prev["completed_by"], next_due.isoformat(), chore_id),
+            )
+        else:
+            today = local_today(tz_name)
+            conn.execute(
+                "UPDATE chores SET last_completed_at=NULL, last_completed_by=NULL, next_due_date=? WHERE id=?",
+                (today.isoformat(), chore_id),
+            )
+        row = conn.execute("SELECT * FROM chores WHERE id = ?", (chore_id,)).fetchone()
+        chore = enrich_chore(row, tz_name)
+    await _emit("chores")
+    return chore
+
+
+# ---------- Routines ----------
+
+
+@app.get("/api/routines")
+def list_routines() -> list[dict[str, Any]]:
+    with get_conn() as conn:
+        return fetch_routines(conn, _tz(conn))
+
+
+@app.post("/api/routines")
+async def create_routine(body: RoutineCreate) -> dict[str, Any]:
+    with get_conn() as conn:
+        tz_name = _tz(conn)
+        max_sort = conn.execute("SELECT COALESCE(MAX(sort_order), 0) AS m FROM routines").fetchone()["m"]
+        cur = conn.execute(
+            "INSERT INTO routines(name, time_of_day, owner, sort_order, is_sample) VALUES (?, ?, ?, ?, 0)",
+            (body.name.strip(), body.time_of_day, body.owner, int(max_sort) + 1),
+        )
+        rid = cur.lastrowid
+        for idx, st in enumerate(body.steps):
+            clean = st.strip()
+            if clean:
+                conn.execute(
+                    "INSERT INTO routine_steps(routine_id, title, est_minutes, sort_order) VALUES (?, ?, 3, ?)",
+                    (rid, clean, idx + 1),
+                )
+        created = [r for r in fetch_routines(conn, tz_name) if r["id"] == rid][0]
+    await _emit("routines")
+    return created
+
+
+@app.patch("/api/routines/{routine_id}")
+async def update_routine(routine_id: int, body: RoutinePatch) -> dict[str, Any]:
+    with get_conn() as conn:
+        existing = conn.execute("SELECT * FROM routines WHERE id = ?", (routine_id,)).fetchone()
+        if not existing:
+            raise HTTPException(status_code=404, detail="Routine not found")
+        tz_name = _tz(conn)
+        data = body.model_dump(exclude_unset=True)
+        conn.execute(
+            "UPDATE routines SET name=?, time_of_day=?, owner=?, sort_order=? WHERE id=?",
+            (
+                data["name"].strip() if "name" in data else existing["name"],
+                data.get("time_of_day", existing["time_of_day"]),
+                data.get("owner", existing["owner"]),
+                data.get("sort_order", existing["sort_order"]),
+                routine_id,
+            ),
+        )
+        updated = [r for r in fetch_routines(conn, tz_name) if r["id"] == routine_id][0]
+    await _emit("routines")
+    return updated
+
+
+@app.delete("/api/routines/{routine_id}")
+async def delete_routine(routine_id: int) -> dict[str, Any]:
+    with get_conn() as conn:
+        cur = conn.execute("DELETE FROM routines WHERE id = ?", (routine_id,))
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Routine not found")
+    await _emit("routines")
+    return {"deleted": True, "id": routine_id}
+
+
+@app.post("/api/routines/{routine_id}/steps")
+async def add_routine_step(routine_id: int, body: RoutineStepCreate) -> dict[str, Any]:
+    with get_conn() as conn:
+        if not conn.execute("SELECT id FROM routines WHERE id = ?", (routine_id,)).fetchone():
+            raise HTTPException(status_code=404, detail="Routine not found")
+        max_sort = conn.execute(
+            "SELECT COALESCE(MAX(sort_order), 0) AS m FROM routine_steps WHERE routine_id = ?",
+            (routine_id,),
+        ).fetchone()["m"]
+        cur = conn.execute(
+            "INSERT INTO routine_steps(routine_id, title, est_minutes, sort_order) VALUES (?, ?, ?, ?)",
+            (routine_id, body.title.strip(), body.est_minutes, int(max_sort) + 1),
+        )
+        row = dict(conn.execute("SELECT * FROM routine_steps WHERE id = ?", (cur.lastrowid,)).fetchone())
+        row["is_done"] = False
+    await _emit("routines")
+    return row
+
+
+@app.patch("/api/routine-steps/{step_id}")
+async def update_routine_step(step_id: int, body: RoutineStepPatch) -> dict[str, Any]:
+    with get_conn() as conn:
+        existing = conn.execute("SELECT * FROM routine_steps WHERE id = ?", (step_id,)).fetchone()
+        if not existing:
+            raise HTTPException(status_code=404, detail="Routine step not found")
+        data = body.model_dump(exclude_unset=True)
+        conn.execute(
+            "UPDATE routine_steps SET title=?, est_minutes=?, sort_order=? WHERE id=?",
+            (
+                data["title"].strip() if "title" in data else existing["title"],
+                data.get("est_minutes", existing["est_minutes"]),
+                data.get("sort_order", existing["sort_order"]),
+                step_id,
+            ),
+        )
+        row = dict(conn.execute("SELECT * FROM routine_steps WHERE id = ?", (step_id,)).fetchone())
+    await _emit("routines")
+    return row
+
+
+@app.delete("/api/routine-steps/{step_id}")
+async def delete_routine_step(step_id: int) -> dict[str, Any]:
+    with get_conn() as conn:
+        cur = conn.execute("DELETE FROM routine_steps WHERE id = ?", (step_id,))
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Routine step not found")
+    await _emit("routines")
+    return {"deleted": True, "id": step_id}
+
+
+@app.post("/api/routine-steps/{step_id}/toggle")
+async def toggle_routine_step(step_id: int) -> dict[str, Any]:
+    with get_conn() as conn:
+        step = conn.execute(
+            """SELECT rs.id, rs.routine_id, r.time_of_day
+               FROM routine_steps rs JOIN routines r ON r.id = rs.routine_id
+               WHERE rs.id = ?""",
+            (step_id,),
+        ).fetchone()
+        if not step:
+            raise HTTPException(status_code=404, detail="Routine step not found")
+        tz_name = _tz(conn)
+        dk = day_key_for_routine(step["time_of_day"], tz_name)
+        existing = conn.execute(
+            "SELECT step_id FROM routine_completions WHERE step_id = ? AND day_key = ?",
+            (step_id, dk),
+        ).fetchone()
+        if existing:
+            conn.execute(
+                "DELETE FROM routine_completions WHERE step_id = ? AND day_key = ?",
+                (step_id, dk),
+            )
+            is_done = False
+        else:
+            now_iso = local_now(tz_name).isoformat(timespec="seconds")
+            conn.execute(
+                "INSERT INTO routine_completions(step_id, routine_id, day_key, completed_at) VALUES (?, ?, ?, ?)",
+                (step_id, step["routine_id"], dk, now_iso),
+            )
+            is_done = True
+    await _emit("routines")
+    return {"step_id": step_id, "routine_id": step["routine_id"], "day_key": dk, "is_done": is_done}
+
+
+@app.post("/api/routines/{routine_id}/reset-today")
+async def reset_routine_today(routine_id: int) -> dict[str, Any]:
+    with get_conn() as conn:
+        r = conn.execute("SELECT * FROM routines WHERE id = ?", (routine_id,)).fetchone()
+        if not r:
+            raise HTTPException(status_code=404, detail="Routine not found")
+        tz_name = _tz(conn)
+        dk = day_key_for_routine(r["time_of_day"], tz_name)
+        conn.execute(
+            "DELETE FROM routine_completions WHERE routine_id = ? AND day_key = ?",
+            (routine_id, dk),
+        )
+        updated = [item for item in fetch_routines(conn, tz_name) if item["id"] == routine_id][0]
+    await _emit("routines")
+    return updated
+
+
+# ---------- Lists ----------
+
+
+@app.get("/api/lists")
+def get_lists() -> list[dict[str, Any]]:
+    with get_conn() as conn:
+        return fetch_lists(conn)
+
+
+@app.post("/api/lists")
+async def create_list(body: ListCreate) -> dict[str, Any]:
+    with get_conn() as conn:
+        max_sort = conn.execute("SELECT COALESCE(MAX(sort_order), 0) AS m FROM lists").fetchone()["m"]
+        cur = conn.execute(
+            "INSERT INTO lists(name, accent, icon, sort_order, is_sample) VALUES (?, ?, ?, ?, 0)",
+            (body.name.strip(), body.accent, body.icon, int(max_sort) + 1),
+        )
+        created = [l for l in fetch_lists(conn) if l["id"] == cur.lastrowid][0]
+    await _emit("lists")
+    return created
+
+
+@app.patch("/api/lists/{list_id}")
+async def update_list(list_id: int, body: ListPatch) -> dict[str, Any]:
+    with get_conn() as conn:
+        existing = conn.execute("SELECT * FROM lists WHERE id = ?", (list_id,)).fetchone()
+        if not existing:
+            raise HTTPException(status_code=404, detail="List not found")
+        data = body.model_dump(exclude_unset=True)
+        conn.execute(
+            "UPDATE lists SET name=?, accent=?, icon=?, sort_order=? WHERE id=?",
+            (
+                data["name"].strip() if "name" in data else existing["name"],
+                data.get("accent", existing["accent"]),
+                data.get("icon", existing["icon"]),
+                data.get("sort_order", existing["sort_order"]),
+                list_id,
+            ),
+        )
+        updated = [l for l in fetch_lists(conn) if l["id"] == list_id][0]
+    await _emit("lists")
+    return updated
+
+
+@app.delete("/api/lists/{list_id}")
+async def delete_list(list_id: int) -> dict[str, Any]:
+    with get_conn() as conn:
+        cur = conn.execute("DELETE FROM lists WHERE id = ?", (list_id,))
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=404, detail="List not found")
+    await _emit("lists")
+    return {"deleted": True, "id": list_id}
+
+
+@app.post("/api/lists/{list_id}/items")
+async def add_list_item(list_id: int, body: ListItemCreate) -> dict[str, Any]:
+    with get_conn() as conn:
+        if not conn.execute("SELECT id FROM lists WHERE id = ?", (list_id,)).fetchone():
+            raise HTTPException(status_code=404, detail="List not found")
+        tz_name = _tz(conn)
+        now_iso = local_now(tz_name).isoformat(timespec="seconds")
+        max_sort = conn.execute(
+            "SELECT COALESCE(MAX(sort_order), 0) AS m FROM list_items WHERE list_id = ?",
+            (list_id,),
+        ).fetchone()["m"]
+        cur = conn.execute(
+            """INSERT INTO list_items(list_id, title, note, owner, is_checked, sort_order, created_at)
+               VALUES (?, ?, ?, ?, 0, ?, ?)""",
+            (list_id, body.title.strip(), body.note.strip(), body.owner, int(max_sort) + 1, now_iso),
+        )
+        row = dict(conn.execute("SELECT * FROM list_items WHERE id = ?", (cur.lastrowid,)).fetchone())
+        row["is_checked"] = bool(row["is_checked"])
+    await _emit("lists")
+    return row
+
+
+@app.patch("/api/list-items/{item_id}")
+async def update_list_item(item_id: int, body: ListItemPatch) -> dict[str, Any]:
+    with get_conn() as conn:
+        existing = conn.execute("SELECT * FROM list_items WHERE id = ?", (item_id,)).fetchone()
+        if not existing:
+            raise HTTPException(status_code=404, detail="List item not found")
+        tz_name = _tz(conn)
+        data = body.model_dump(exclude_unset=True)
+        is_checked = int(bool(data["is_checked"])) if "is_checked" in data else int(existing["is_checked"])
+        checked_at = (
+            (existing["checked_at"] or local_now(tz_name).isoformat(timespec="seconds"))
+            if is_checked
+            else None
+        )
+        conn.execute(
+            """UPDATE list_items SET title=?, note=?, owner=?, is_checked=?, sort_order=?, checked_at=?
+               WHERE id=?""",
+            (
+                data["title"].strip() if "title" in data else existing["title"],
+                data["note"].strip() if "note" in data else existing["note"],
+                data.get("owner", existing["owner"]),
+                is_checked,
+                data.get("sort_order", existing["sort_order"]),
+                checked_at,
+                item_id,
+            ),
+        )
+        row = dict(conn.execute("SELECT * FROM list_items WHERE id = ?", (item_id,)).fetchone())
+        row["is_checked"] = bool(row["is_checked"])
+    await _emit("lists")
+    return row
+
+
+@app.delete("/api/list-items/{item_id}")
+async def delete_list_item(item_id: int) -> dict[str, Any]:
+    with get_conn() as conn:
+        cur = conn.execute("DELETE FROM list_items WHERE id = ?", (item_id,))
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=404, detail="List item not found")
+    await _emit("lists")
+    return {"deleted": True, "id": item_id}
+
+
+@app.post("/api/lists/{list_id}/clear-checked")
+async def clear_checked_items(list_id: int) -> dict[str, Any]:
+    with get_conn() as conn:
+        cur = conn.execute(
+            "DELETE FROM list_items WHERE list_id = ? AND is_checked = 1",
+            (list_id,),
+        )
+    await _emit("lists")
+    return {"cleared": cur.rowcount}
+
+
+# ---------- Focus Sessions ----------
+
+
+@app.post("/api/focus-sessions")
+async def start_focus_session(body: FocusSessionCreate) -> dict[str, Any]:
+    with get_conn() as conn:
+        now_iso = local_now(_tz(conn)).isoformat(timespec="seconds")
+        cur = conn.execute(
+            """INSERT INTO focus_sessions(task_id, chore_id, label, duration_minutes, completed, started_at)
+               VALUES (?, ?, ?, ?, 0, ?)""",
+            (body.task_id, body.chore_id, body.label.strip(), body.duration_minutes, now_iso),
+        )
+        row = dict(conn.execute("SELECT * FROM focus_sessions WHERE id = ?", (cur.lastrowid,)).fetchone())
+        row["completed"] = bool(row["completed"])
+        return row
+
+
+@app.patch("/api/focus-sessions/{session_id}")
+async def finish_focus_session(session_id: int, body: FocusSessionPatch) -> dict[str, Any]:
+    with get_conn() as conn:
+        existing = conn.execute("SELECT * FROM focus_sessions WHERE id = ?", (session_id,)).fetchone()
+        if not existing:
+            raise HTTPException(status_code=404, detail="Focus session not found")
+        now_iso = local_now(_tz(conn)).isoformat(timespec="seconds")
+        data = body.model_dump(exclude_unset=True)
+        completed = int(bool(data["completed"])) if "completed" in data else int(existing["completed"])
+        duration = data.get("duration_minutes", existing["duration_minutes"])
+        ended_at = now_iso if data.get("ended") or completed else existing["ended_at"]
+        conn.execute(
+            "UPDATE focus_sessions SET completed=?, duration_minutes=?, ended_at=? WHERE id=?",
+            (completed, duration, ended_at, session_id),
+        )
+        row = dict(conn.execute("SELECT * FROM focus_sessions WHERE id = ?", (session_id,)).fetchone())
+        row["completed"] = bool(row["completed"])
+    await _emit("focus")
+    return row
+
+
+@app.get("/api/focus-sessions/today")
+def focus_today() -> dict[str, Any]:
+    with get_conn() as conn:
+        return {"minutes": fetch_today_focus_minutes(conn, _tz(conn))}
+
+
+# ---------- Settings, Notifications, Export & Sample Cleanup ----------
+
+
+@app.get("/api/settings")
+def get_settings() -> dict[str, str]:
+    with get_conn() as conn:
+        return get_settings_dict(conn)
+
+
+@app.patch("/api/settings")
+async def patch_settings(body: SettingsPatch) -> dict[str, str]:
+    data = body.model_dump(exclude_unset=True)
+    with get_conn() as conn:
+        for k, v in data.items():
+            if v is None:
+                continue
+            val = str(v).strip()
+            if k == "timezone":
+                val = validate_timezone(val)
+            elif k.endswith("_notify_service") and val.startswith("notify."):
+                val = val[len("notify.") :]
+            conn.execute(
+                "INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (k, val),
+            )
+        updated = get_settings_dict(conn)
+    await _emit("settings")
+    return updated
+
+
+@app.post("/api/notify/nudge")
+async def notify_nudge(body: NotifyNudgeRequest) -> dict[str, Any]:
+    with get_conn() as conn:
+        s = get_settings_dict(conn)
+    key = "partner_notify_service" if body.target == "partner" else "primary_notify_service"
+    return await send_ha_notification(s.get(key, ""), body.title, body.message)
+
+
+@app.post("/api/notify/test")
+async def notify_test(body: NotifyTestRequest) -> dict[str, Any]:
+    with get_conn() as conn:
+        s = get_settings_dict(conn)
+    key = "partner_notify_service" if body.target == "partner" else "primary_notify_service"
+    name = s.get("partner_member_name", "Partner") if body.target == "partner" else s.get("primary_member_name", "Me")
+    return await send_ha_notification(
+        s.get(key, ""),
+        "Linen",
+        f"Hi {name} — notifications from Linen are connected.",
+    )
+
+
+@app.post("/api/sample-data/clear")
+async def clear_sample_data() -> dict[str, Any]:
+    with get_conn() as conn:
+        t = conn.execute("DELETE FROM tasks WHERE is_sample = 1").rowcount
+        c = conn.execute("DELETE FROM chores WHERE is_active = 1 AND is_sample = 1").rowcount
+        r = conn.execute("DELETE FROM routines WHERE is_sample = 1").rowcount
+        l = conn.execute("DELETE FROM lists WHERE is_sample = 1").rowcount
+    await _emit("all")
+    return {"cleared": {"tasks": t, "chores": c, "routines": r, "lists": l}}
+
+
+@app.get("/api/export")
+def export_data() -> JSONResponse:
+    with get_conn() as conn:
+        payload = build_bootstrap(conn)
+        payload["focus_sessions"] = [
+            dict(r)
+            for r in conn.execute("SELECT * FROM focus_sessions ORDER BY id DESC LIMIT 200").fetchall()
+        ]
+        payload["chore_logs"] = [
+            dict(r)
+            for r in conn.execute("SELECT * FROM chore_logs ORDER BY id DESC LIMIT 500").fetchall()
+        ]
+    return JSONResponse(
+        content=payload,
+        headers={"Content-Disposition": 'attachment; filename="linen-backup.json"'},
+    )
+
+
+# ---------- Static React PWA Serving (Ingress & Tunnel safe) ----------
+
+
+@app.api_route("/assets/{asset_path:path}", methods=["GET", "HEAD"], include_in_schema=False)
+def serve_asset(asset_path: str):
+    if not FRONTEND_DIST.exists():
+        raise HTTPException(status_code=404, detail="Frontend not built")
+    candidate = (FRONTEND_DIST / "assets" / asset_path).resolve()
+    assets_root = (FRONTEND_DIST / "assets").resolve()
+    if not str(candidate).startswith(str(assets_root)) or not candidate.is_file():
+        raise HTTPException(status_code=404, detail="Asset not found")
+    media_type, _ = mimetypes.guess_type(str(candidate))
+    return FileResponse(
+        candidate,
+        media_type=media_type,
+        headers={"Cache-Control": "public, max-age=31536000, immutable"},
+    )
+
+
+@app.api_route("/{full_path:path}", methods=["GET", "HEAD"], include_in_schema=False)
+def serve_spa(full_path: str):
+    if full_path.startswith("api/"):
+        raise HTTPException(status_code=404, detail="API endpoint not found")
+    if not FRONTEND_DIST.exists():
+        return JSONResponse(
+            {"status": "ok", "detail": "Frontend dist not built yet. Run npm run build in linen/frontend."}
+        )
+    if full_path:
+        candidate = (FRONTEND_DIST / full_path).resolve()
+        dist_root = FRONTEND_DIST.resolve()
+        if str(candidate).startswith(str(dist_root)) and candidate.is_file():
+            cache_ctrl = (
+                "no-cache"
+                if candidate.name in {"index.html", "sw.js", "manifest.json"}
+                else "public, max-age=86400"
+            )
+            media_type, _ = mimetypes.guess_type(str(candidate))
+            return FileResponse(
+                candidate,
+                media_type=media_type,
+                headers={"Cache-Control": cache_ctrl},
+            )
+    index_file = FRONTEND_DIST / "index.html"
+    if not index_file.is_file():
+        raise HTTPException(status_code=404, detail="index.html not found")
+    return FileResponse(
+        index_file,
+        media_type="text/html",
+        headers={"Cache-Control": "no-cache"},
+    )

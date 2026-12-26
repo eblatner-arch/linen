@@ -1,0 +1,974 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  CalendarCheck2,
+  Home,
+  Inbox,
+  ListChecks,
+  Moon,
+  Plus,
+  Settings,
+  Sun,
+  Timer,
+} from 'lucide-react';
+import { api, loadPersistedBootstrap, warmUp } from './api.js';
+import { playSoftChime, playTickTap } from './sound.js';
+import TodayView from './views/TodayView.jsx';
+import ChoresView from './views/ChoresView.jsx';
+import DumpView from './views/DumpView.jsx';
+import ListsView from './views/ListsView.jsx';
+import SettingsView from './views/SettingsView.jsx';
+import FocusTimerModal, { formatClock } from './components/FocusTimerModal.jsx';
+import PickOneModal from './components/PickOneModal.jsx';
+import TaskInspector from './components/TaskInspector.jsx';
+import ChoreModal from './components/ChoreModal.jsx';
+
+function LinenMark() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path d="M12 19V7" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
+      <path
+        d="M12 14.5C9 14.2 7 12.3 6.9 9.3C9.9 9.4 11.9 11.4 12 14.5Z"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinejoin="round"
+        fill="currentColor"
+        fillOpacity="0.18"
+      />
+      <path
+        d="M12 12C14.9 11.8 16.9 9.9 17 7C14.1 7.1 12.1 9 12 12Z"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinejoin="round"
+        fill="currentColor"
+        fillOpacity="0.28"
+      />
+      <path d="M8.5 19H15.5" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+const EMPTY_DATA = {
+  settings: {
+    primary_member_name: 'Me',
+    partner_member_name: 'Partner',
+    timezone: 'America/New_York',
+  },
+  today: new Date().toISOString().slice(0, 10),
+  hour: new Date().getHours(),
+  summary: { today_open: 0, done_today: 0, inbox_count: 0, ready_chores: 0, focus_minutes_today: 0 },
+  tasks: [],
+  chores: [],
+  routines: [],
+  lists: [],
+  rooms: [],
+};
+
+function applyThemeAttr(mode) {
+  const isDark =
+    mode === 'dark' ||
+    (mode === 'auto' &&
+      window.matchMedia &&
+      window.matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.setAttribute('data-theme', isDark ? 'dark' : 'light');
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', isDark ? '#171413' : '#FAF7F2');
+}
+
+export default function App() {
+  const [data, setData] = useState(() => loadPersistedBootstrap() || EMPTY_DATA);
+  const [tab, setTab] = useState('today');
+  const [ownerFilter, setOwnerFilter] = useState('all');
+  const [energyFilter, setEnergyFilter] = useState('all');
+  const [themeMode, setThemeMode] = useState(() => {
+    try {
+      return localStorage.getItem('linen-theme') || 'light';
+    } catch {
+      return 'light';
+    }
+  });
+
+  // Modals
+  const [inspector, setInspector] = useState({ open: false, mode: 'create', task: null, defaultStatus: 'today' });
+  const [choreModal, setChoreModal] = useState({ open: false, chore: null });
+  const [timerOpen, setTimerOpen] = useState(false);
+  const [pickOne, setPickOne] = useState({ open: false, loading: false, item: null, excluded: [] });
+  const [toasts, setToasts] = useState([]);
+
+  // Focus timer state (lives in App so it keeps ticking while user navigates)
+  const [timer, setTimer] = useState({
+    durationMinutes: 15,
+    totalSeconds: 15 * 60,
+    remainingSeconds: 15 * 60,
+    running: false,
+    hasStarted: false,
+    soundEnabled: true,
+    label: 'Open focus',
+    target: null, // { kind: 'task'|'chore', id, title }
+    sessionId: null,
+  });
+
+  const refreshTimerRef = useRef(null);
+  const toastIdRef = useRef(1);
+
+  const pushToast = useCallback((message, action = null) => {
+    const id = toastIdRef.current++;
+    setToasts((prev) => [...prev.slice(-2), { id, message, action }]);
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, action ? 5000 : 2800);
+  }, []);
+
+  const dismissToast = (id) => setToasts((prev) => prev.filter((t) => t.id !== id));
+
+  const refresh = useCallback(async () => {
+    try {
+      const fresh = await api.getBootstrap();
+      setData(fresh);
+    } catch {
+      // keep cached view quietly
+    }
+  }, []);
+
+  const scheduleRefresh = useCallback(() => {
+    if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
+    refreshTimerRef.current = setTimeout(() => refresh(), 120);
+  }, [refresh]);
+
+  // Initial load + background cache warm-up + theme sync
+  useEffect(() => {
+    applyThemeAttr(themeMode);
+    refresh();
+    warmUp();
+  }, [refresh, themeMode]);
+
+  useEffect(() => {
+    if (themeMode !== 'auto' || !window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = () => applyThemeAttr('auto');
+    mq.addEventListener?.('change', onChange);
+    return () => mq.removeEventListener?.('change', onChange);
+  }, [themeMode]);
+
+  // SSE live sync + iOS PWA wake-up refresh
+  useEffect(() => {
+    let es = null;
+    try {
+      es = new EventSource('./api/events');
+      es.addEventListener('update', () => scheduleRefresh());
+    } catch {
+      // SSE optional
+    }
+
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') scheduleRefresh();
+    };
+    const onPageShow = (e) => {
+      if (e.persisted) scheduleRefresh();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('pageshow', onPageShow);
+
+    return () => {
+      es?.close();
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('pageshow', onPageShow);
+    };
+  }, [scheduleRefresh]);
+
+  // Focus timer tick loop
+  useEffect(() => {
+    if (!timer.running) return;
+    const id = setInterval(() => {
+      setTimer((prev) => {
+        if (!prev.running) return prev;
+        if (prev.remainingSeconds <= 1) {
+          if (prev.soundEnabled) playSoftChime();
+          if (prev.sessionId) {
+            api.finishFocus(prev.sessionId, { completed: true, ended: true }).then(() => scheduleRefresh()).catch(() => {});
+          }
+          pushToast(`Focus session complete — ${prev.label}`);
+          return { ...prev, remainingSeconds: 0, running: false };
+        }
+        return { ...prev, remainingSeconds: prev.remainingSeconds - 1 };
+      });
+    }, 1000);
+    return () => clearInterval(id);
+  }, [timer.running, pushToast, scheduleRefresh]);
+
+  const handleChangeTheme = (mode) => {
+    setThemeMode(mode);
+    try {
+      localStorage.setItem('linen-theme', mode);
+    } catch {
+      // ignore
+    }
+    applyThemeAttr(mode);
+    api.updateSettings({ theme: mode }).catch(() => {});
+  };
+
+  const toggleQuickTheme = () => {
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+    handleChangeTheme(isDark ? 'light' : 'dark');
+  };
+
+  // ---------- Task Actions (optimistic + background reconcile) ----------
+  const handleCreateTask = async (payload) => {
+    try {
+      await api.createTask(payload);
+      await refresh();
+      pushToast(payload.status === 'inbox' ? 'Saved to Brain Dump' : 'Added to today');
+    } catch (err) {
+      pushToast(err.message);
+    }
+  };
+
+  const handleUpdateTask = async (taskId, patch) => {
+    setData((prev) => ({
+      ...prev,
+      tasks: prev.tasks.map((t) =>
+        t.id === taskId ? { ...t, ...patch, is_top3: patch.status && patch.status !== 'today' ? false : (patch.is_top3 ?? t.is_top3) } : t
+      ),
+    }));
+    try {
+      await api.updateTask(taskId, patch);
+      await refresh();
+    } catch (err) {
+      pushToast(err.message);
+      refresh();
+    }
+  };
+
+  const handleToggleTaskDone = async (task) => {
+    const nextStatus = task.status === 'done' ? 'today' : 'done';
+    if (nextStatus === 'done') playTickTap();
+    setData((prev) => ({
+      ...prev,
+      tasks: prev.tasks.map((t) =>
+        t.id === task.id
+          ? {
+              ...t,
+              status: nextStatus,
+              completed_at: nextStatus === 'done' ? new Date().toISOString() : null,
+            }
+          : t
+      ),
+    }));
+    try {
+      await api.updateTask(task.id, { status: nextStatus });
+      if (nextStatus === 'done') {
+        pushToast('Tucked away', {
+          label: 'Undo',
+          onClick: () => handleUpdateTask(task.id, { status: 'today' }),
+        });
+      }
+      await refresh();
+    } catch (err) {
+      pushToast(err.message);
+      refresh();
+    }
+  };
+
+  const handleToggleTop3 = async (task) => {
+    await handleUpdateTask(task.id, { is_top3: !task.is_top3, status: 'today' });
+  };
+
+  const handleDeleteTask = async (taskId) => {
+    setData((prev) => ({ ...prev, tasks: prev.tasks.filter((t) => t.id !== taskId) }));
+    try {
+      await api.deleteTask(taskId);
+      await refresh();
+    } catch (err) {
+      pushToast(err.message);
+      refresh();
+    }
+  };
+
+  const handlePushTomorrow = async (taskId) => {
+    try {
+      await api.pushTomorrow(taskId);
+      await refresh();
+      pushToast('Moved off today — no pressure');
+    } catch (err) {
+      pushToast(err.message);
+    }
+  };
+
+  const handleBatchDump = async (payload) => {
+    try {
+      const res = await api.batchDump(payload);
+      await refresh();
+      pushToast(`Captured ${res.count} ${res.count === 1 ? 'item' : 'items'}`);
+    } catch (err) {
+      pushToast(err.message);
+    }
+  };
+
+  const handleAddSubtask = async (taskId, title) => {
+    try {
+      await api.addSubtask(taskId, title);
+      await refresh();
+      setInspector((prev) =>
+        prev.open && prev.task?.id === taskId ? prev : prev
+      );
+    } catch (err) {
+      pushToast(err.message);
+    }
+  };
+
+  const handleToggleSubtask = async (taskId, sub) => {
+    const nextDone = !sub.is_done;
+    setData((prev) => ({
+      ...prev,
+      tasks: prev.tasks.map((t) =>
+        t.id === taskId
+          ? { ...t, subtasks: t.subtasks.map((s) => (s.id === sub.id ? { ...s, is_done: nextDone } : s)) }
+          : t
+      ),
+    }));
+    try {
+      await api.updateSubtask(sub.id, { is_done: nextDone });
+      await refresh();
+    } catch {
+      refresh();
+    }
+  };
+
+  const handleDeleteSubtask = async (taskId, subId) => {
+    setData((prev) => ({
+      ...prev,
+      tasks: prev.tasks.map((t) =>
+        t.id === taskId ? { ...t, subtasks: t.subtasks.filter((s) => s.id !== subId) } : t
+      ),
+    }));
+    try {
+      await api.deleteSubtask(subId);
+      await refresh();
+    } catch {
+      refresh();
+    }
+  };
+
+  const handlePromoteChore = async (taskId, payload) => {
+    try {
+      await api.promoteChore(taskId, payload);
+      await refresh();
+      pushToast('Added to Home Chores');
+    } catch (err) {
+      pushToast(err.message);
+    }
+  };
+
+  const handleMoveToList = async (taskId, listId) => {
+    try {
+      await api.moveToList(taskId, { list_id: listId });
+      await refresh();
+      pushToast('Moved to list');
+    } catch (err) {
+      pushToast(err.message);
+    }
+  };
+
+  // ---------- Chores & Routines ----------
+  const handleCompleteChore = async (chore) => {
+    playTickTap();
+    try {
+      await api.completeChore(chore.id, ownerFilter === 'partner' ? 'partner' : 'primary');
+      await refresh();
+      pushToast(`${chore.title} — fresh again`, {
+        label: 'Undo',
+        onClick: async () => {
+          await api.undoChore(chore.id);
+          refresh();
+        },
+      });
+    } catch (err) {
+      pushToast(err.message);
+    }
+  };
+
+  const handleCreateChore = async (payload) => {
+    try {
+      await api.createChore(payload);
+      await refresh();
+      pushToast('Chore added');
+    } catch (err) {
+      pushToast(err.message);
+    }
+  };
+
+  const handleUpdateChore = async (id, payload) => {
+    try {
+      await api.updateChore(id, payload);
+      await refresh();
+    } catch (err) {
+      pushToast(err.message);
+    }
+  };
+
+  const handleDeleteChore = async (id) => {
+    try {
+      await api.deleteChore(id);
+      await refresh();
+    } catch (err) {
+      pushToast(err.message);
+    }
+  };
+
+  const handleToggleRoutineStep = async (routineId, step) => {
+    const nextDone = !step.is_done;
+    if (nextDone) playTickTap();
+    setData((prev) => ({
+      ...prev,
+      routines: prev.routines.map((r) => {
+        if (r.id !== routineId) return r;
+        const steps = r.steps.map((s) => (s.id === step.id ? { ...s, is_done: nextDone } : s));
+        return { ...r, steps, done_count: steps.filter((s) => s.is_done).length };
+      }),
+    }));
+    try {
+      await api.toggleRoutineStep(step.id);
+      await refresh();
+    } catch {
+      refresh();
+    }
+  };
+
+  const handleResetRoutine = async (routineId) => {
+    await api.resetRoutineToday(routineId);
+    await refresh();
+  };
+
+  const handleCreateRoutine = async (payload) => {
+    await api.createRoutine(payload);
+    await refresh();
+    pushToast('Routine created');
+  };
+
+  const handleDeleteRoutine = async (id) => {
+    await api.deleteRoutine(id);
+    await refresh();
+  };
+
+  const handleAddRoutineStep = async (rid, payload) => {
+    await api.addRoutineStep(rid, payload);
+    await refresh();
+  };
+
+  const handleDeleteRoutineStep = async (_rid, stepId) => {
+    await api.deleteRoutineStep(stepId);
+    await refresh();
+  };
+
+  // ---------- Lists ----------
+  const handleCreateList = async (payload) => {
+    await api.createList(payload);
+    await refresh();
+    pushToast('List created');
+  };
+
+  const handleDeleteList = async (id) => {
+    await api.deleteList(id);
+    await refresh();
+  };
+
+  const handleAddListItem = async (listId, payload) => {
+    await api.addListItem(listId, payload);
+    await refresh();
+  };
+
+  const handleToggleListItem = async (listId, item) => {
+    const nextChecked = !item.is_checked;
+    setData((prev) => ({
+      ...prev,
+      lists: prev.lists.map((l) => {
+        if (l.id !== listId) return l;
+        const items = l.items.map((i) => (i.id === item.id ? { ...i, is_checked: nextChecked } : i));
+        return {
+          ...l,
+          items,
+          open_count: items.filter((i) => !i.is_checked).length,
+          checked_count: items.filter((i) => i.is_checked).length,
+        };
+      }),
+    }));
+    try {
+      await api.updateListItem(item.id, { is_checked: nextChecked });
+      await refresh();
+    } catch {
+      refresh();
+    }
+  };
+
+  const handleDeleteListItem = async (_listId, itemId) => {
+    await api.deleteListItem(itemId);
+    await refresh();
+  };
+
+  const handleClearChecked = async (listId) => {
+    await api.clearChecked(listId);
+    await refresh();
+  };
+
+  // ---------- Focus Timer ----------
+  const startTimerForTarget = (target, autoStart = true) => {
+    const mins = target?.est_minutes ? Math.min(Math.max(5, target.est_minutes), 45) : 15;
+    const isChore = target?.kind === 'chore';
+    setTimer((prev) => ({
+      ...prev,
+      durationMinutes: mins,
+      totalSeconds: mins * 60,
+      remainingSeconds: mins * 60,
+      running: autoStart,
+      hasStarted: autoStart,
+      label: target ? target.title : 'Open focus',
+      target: target ? { kind: isChore ? 'chore' : 'task', id: target.id, title: target.title } : null,
+      sessionId: null,
+    }));
+    setTimerOpen(true);
+    if (autoStart) {
+      api
+        .startFocus({
+          task_id: target && !isChore ? target.id : null,
+          chore_id: target && isChore ? target.id : null,
+          label: target ? target.title : 'Open focus',
+          duration_minutes: mins,
+        })
+        .then((s) => setTimer((prev) => ({ ...prev, sessionId: s.id })))
+        .catch(() => {});
+    }
+  };
+
+  const handleTimerStart = () => {
+    const restarting = timer.remainingSeconds === 0;
+    const nextRem = restarting ? timer.durationMinutes * 60 : timer.remainingSeconds;
+    setTimer((prev) => ({
+      ...prev,
+      remainingSeconds: nextRem,
+      totalSeconds: restarting ? prev.durationMinutes * 60 : prev.totalSeconds,
+      running: true,
+      hasStarted: true,
+    }));
+    if (!timer.sessionId || restarting) {
+      api
+        .startFocus({
+          task_id: timer.target?.kind === 'task' ? timer.target.id : null,
+          chore_id: timer.target?.kind === 'chore' ? timer.target.id : null,
+          label: timer.label || 'Open focus',
+          duration_minutes: timer.durationMinutes,
+        })
+        .then((s) => setTimer((prev) => ({ ...prev, sessionId: s.id })))
+        .catch(() => {});
+    }
+  };
+
+  const handleMarkTimerTargetDone = async () => {
+    const tgt = timer.target;
+    setTimer((prev) => ({ ...prev, running: false }));
+    if (timer.sessionId) {
+      api.finishFocus(timer.sessionId, { completed: true, ended: true }).catch(() => {});
+    }
+    if (tgt?.kind === 'task') {
+      await api.updateTask(tgt.id, { status: 'done' });
+    } else if (tgt?.kind === 'chore') {
+      await api.completeChore(tgt.id, 'primary');
+    }
+    setTimerOpen(false);
+    await refresh();
+    pushToast('Nicely done');
+  };
+
+  // ---------- Pick One ----------
+  const fetchPickOne = async (excludedList = []) => {
+    setPickOne((prev) => ({ ...prev, open: true, loading: true, excluded: excludedList }));
+    try {
+      const res = await api.pickOne({
+        energy: energyFilter,
+        owner: ownerFilter,
+        exclude: excludedList,
+      });
+      const item = res.item;
+      setPickOne({
+        open: true,
+        loading: false,
+        item,
+        excluded: item ? [...excludedList, item.key] : excludedList,
+      });
+    } catch {
+      setPickOne((prev) => ({ ...prev, loading: false }));
+    }
+  };
+
+  // ---------- Settings & HA Notifications ----------
+  const handleSaveSettings = async (patch) => {
+    try {
+      await api.updateSettings(patch);
+      await refresh();
+      pushToast('Preferences saved');
+    } catch (err) {
+      pushToast(err.message);
+    }
+  };
+
+  const handleTestNotify = async (target) => {
+    try {
+      const res = await api.testNotify(target);
+      pushToast(res.sent ? 'Test notification sent!' : res.detail);
+    } catch (err) {
+      pushToast(err.message);
+    }
+  };
+
+  const handleNudgePartner = async (task) => {
+    const partnerName = data.settings?.partner_member_name || 'Partner';
+    try {
+      const res = await api.sendNudge({
+        target: 'partner',
+        title: 'Linen',
+        message: `Quick heads up: ${task.title}`,
+      });
+      pushToast(res.sent ? `Gentle nudge sent to ${partnerName}` : res.detail);
+    } catch (err) {
+      pushToast(err.message);
+    }
+  };
+
+  const handleClearSamples = async () => {
+    const res = await api.clearSampleData();
+    await refresh();
+    const total = Object.values(res.cleared || {}).reduce((a, b) => a + b, 0);
+    pushToast(`Cleared ${total} starter items`);
+  };
+
+  // Sync live task inside open inspector
+  const inspectorTask = inspector.task
+    ? data.tasks.find((t) => t.id === inspector.task.id) || inspector.task
+    : null;
+
+  const isDarkActive =
+    themeMode === 'dark' ||
+    (themeMode === 'auto' &&
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-color-scheme: dark)').matches);
+
+  const navItems = [
+    { id: 'today', label: 'Today', icon: CalendarCheck2, badge: 0 },
+    { id: 'chores', label: 'Chores', icon: Home, badge: data.summary?.ready_chores || 0 },
+    { id: 'dump', label: 'Dump', icon: Inbox, badge: data.summary?.inbox_count || 0 },
+    { id: 'lists', label: 'Lists', icon: ListChecks, badge: 0 },
+  ];
+
+  const openQuickCapture = () => {
+    setInspector({
+      open: true,
+      mode: 'create',
+      task: null,
+      defaultStatus: tab === 'dump' ? 'inbox' : 'today',
+    });
+  };
+
+  return (
+    <div className="app-shell">
+      <div className="ios-statusbar-guard" aria-hidden="true" />
+
+      {/* Top Editorial Masthead (Desktop + Minimal Mobile Header) */}
+      <header className="masthead">
+        <div className="masthead-inner">
+          <button type="button" className="brand" onClick={() => setTab('today')}>
+            <span className="brand-mark">
+              <LinenMark />
+            </span>
+            <span className="brand-wordmark">Linen</span>
+          </button>
+
+          <nav className="desktop-nav" aria-label="Primary navigation">
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={`nav-pill ${tab === item.id ? 'active' : ''}`}
+                  onClick={() => setTab(item.id)}
+                >
+                  <Icon size={15} />
+                  {item.label}
+                  {item.badge > 0 && <span className="nav-badge num">{item.badge}</span>}
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className="masthead-actions">
+            {timer.running && (
+              <button
+                type="button"
+                className="timer-live-pill"
+                onClick={() => setTimerOpen(true)}
+                title="Open running timer"
+              >
+                <Timer size={14} />
+                {formatClock(timer.remainingSeconds)}
+              </button>
+            )}
+
+            <button
+              type="button"
+              className="primary-fab-sm desktop-only"
+              onClick={openQuickCapture}
+            >
+              <Plus size={15} /> Add
+            </button>
+
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={toggleQuickTheme}
+              aria-label="Toggle theme"
+              title="Toggle light/dark"
+            >
+              {isDarkActive ? <Sun size={17} /> : <Moon size={17} />}
+            </button>
+
+            <button
+              type="button"
+              className={`icon-btn ${tab === 'settings' ? 'bordered' : ''}`}
+              onClick={() => setTab('settings')}
+              aria-label="Settings"
+              title="Settings"
+            >
+              <Settings size={17} />
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Airy Editorial Canvas */}
+      <main className="main-canvas">
+        {tab === 'today' && (
+          <TodayView
+            data={data}
+            ownerFilter={ownerFilter}
+            setOwnerFilter={setOwnerFilter}
+            energyFilter={energyFilter}
+            setEnergyFilter={setEnergyFilter}
+            onQuickAdd={handleCreateTask}
+            onToggleTaskDone={handleToggleTaskDone}
+            onToggleTop3={handleToggleTop3}
+            onInspectTask={(task) => setInspector({ open: true, mode: 'edit', task, defaultStatus: 'today' })}
+            onToggleSubtask={handleToggleSubtask}
+            onStartTimer={(t) => startTimerForTarget({ ...t, kind: 'task' }, true)}
+            onOpenTimer={() => setTimerOpen(true)}
+            onOpenPickOne={() => fetchPickOne([])}
+            onToggleRoutineStep={handleToggleRoutineStep}
+            onResetRoutine={handleResetRoutine}
+            onCompleteChore={handleCompleteChore}
+            onNavigate={setTab}
+          />
+        )}
+
+        {tab === 'chores' && (
+          <ChoresView
+            data={data}
+            ownerFilter={ownerFilter}
+            onCompleteChore={handleCompleteChore}
+            onOpenNewChore={() => setChoreModal({ open: true, chore: null })}
+            onEditChore={(chore) => setChoreModal({ open: true, chore })}
+            onToggleRoutineStep={handleToggleRoutineStep}
+            onResetRoutine={handleResetRoutine}
+            onCreateRoutine={handleCreateRoutine}
+            onDeleteRoutine={handleDeleteRoutine}
+            onAddRoutineStep={handleAddRoutineStep}
+            onDeleteRoutineStep={handleDeleteRoutineStep}
+          />
+        )}
+
+        {tab === 'dump' && (
+          <DumpView
+            data={data}
+            ownerFilter={ownerFilter}
+            onBatchDump={handleBatchDump}
+            onUpdateTask={handleUpdateTask}
+            onDeleteTask={handleDeleteTask}
+            onAddSubtask={handleAddSubtask}
+            onPromoteChore={handlePromoteChore}
+            onMoveToList={handleMoveToList}
+            onInspectTask={(task) => setInspector({ open: true, mode: 'edit', task, defaultStatus: 'inbox' })}
+          />
+        )}
+
+        {tab === 'lists' && (
+          <ListsView
+            data={data}
+            onCreateList={handleCreateList}
+            onDeleteList={handleDeleteList}
+            onAddListItem={handleAddListItem}
+            onToggleListItem={handleToggleListItem}
+            onDeleteListItem={handleDeleteListItem}
+            onClearChecked={handleClearChecked}
+          />
+        )}
+
+        {tab === 'settings' && (
+          <SettingsView
+            settings={data.settings}
+            themeMode={themeMode}
+            onChangeTheme={handleChangeTheme}
+            onSaveSettings={handleSaveSettings}
+            onTestNotify={handleTestNotify}
+            onClearSamples={handleClearSamples}
+          />
+        )}
+      </main>
+
+      {/* Mobile Floating Frosted Pill Dock */}
+      <nav className="mobile-dock" aria-label="Mobile navigation">
+        {navItems.slice(0, 2).map((item) => {
+          const Icon = item.icon;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              className={`dock-btn ${tab === item.id ? 'active' : ''}`}
+              onClick={() => setTab(item.id)}
+            >
+              <Icon size={19} />
+              <span>{item.label}</span>
+              {item.badge > 0 && <span className="dock-badge num">{item.badge}</span>}
+            </button>
+          );
+        })}
+
+        <button
+          type="button"
+          className="dock-add-btn"
+          onClick={openQuickCapture}
+          aria-label="Quick add"
+        >
+          <Plus size={22} />
+        </button>
+
+        {navItems.slice(2).map((item) => {
+          const Icon = item.icon;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              className={`dock-btn ${tab === item.id ? 'active' : ''}`}
+              onClick={() => setTab(item.id)}
+            >
+              <Icon size={19} />
+              <span>{item.label}</span>
+              {item.badge > 0 && <span className="dock-badge num">{item.badge}</span>}
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Modals */}
+      <TaskInspector
+        open={inspector.open}
+        mode={inspector.mode}
+        task={inspectorTask}
+        defaultStatus={inspector.defaultStatus}
+        settings={data.settings}
+        onClose={() => setInspector((p) => ({ ...p, open: false }))}
+        onCreate={handleCreateTask}
+        onUpdate={handleUpdateTask}
+        onDelete={handleDeleteTask}
+        onPushTomorrow={handlePushTomorrow}
+        onAddSubtask={handleAddSubtask}
+        onToggleSubtask={handleToggleSubtask}
+        onDeleteSubtask={handleDeleteSubtask}
+        onStartTimer={(t) => startTimerForTarget({ ...t, kind: 'task' }, true)}
+        onNudgePartner={handleNudgePartner}
+      />
+
+      <ChoreModal
+        open={choreModal.open}
+        chore={choreModal.chore}
+        settings={data.settings}
+        onClose={() => setChoreModal({ open: false, chore: null })}
+        onCreate={handleCreateChore}
+        onUpdate={handleUpdateChore}
+        onDelete={handleDeleteChore}
+      />
+
+      <FocusTimerModal
+        open={timerOpen}
+        onClose={() => setTimerOpen(false)}
+        timer={timer}
+        onStart={handleTimerStart}
+        onToggleRun={() => setTimer((p) => ({ ...p, running: !p.running }))}
+        onReset={() =>
+          setTimer((p) => ({
+            ...p,
+            running: false,
+            hasStarted: false,
+            remainingSeconds: p.durationMinutes * 60,
+            totalSeconds: p.durationMinutes * 60,
+          }))
+        }
+        onSelectPreset={(mins) =>
+          setTimer((p) => ({
+            ...p,
+            durationMinutes: mins,
+            totalSeconds: mins * 60,
+            remainingSeconds: mins * 60,
+            running: false,
+            hasStarted: false,
+          }))
+        }
+        onExtend5={() =>
+          setTimer((p) => ({
+            ...p,
+            totalSeconds: p.totalSeconds + 300,
+            remainingSeconds: p.remainingSeconds + 300,
+          }))
+        }
+        onToggleSound={() => setTimer((p) => ({ ...p, soundEnabled: !p.soundEnabled }))}
+        onMarkTargetDone={handleMarkTimerTargetDone}
+      />
+
+      <PickOneModal
+        open={pickOne.open}
+        loading={pickOne.loading}
+        item={pickOne.item}
+        onClose={() => setPickOne((p) => ({ ...p, open: false }))}
+        onTryAnother={() => fetchPickOne(pickOne.excluded)}
+        onStartTimer={(item) => {
+          setPickOne((p) => ({ ...p, open: false }));
+          startTimerForTarget(item, true);
+        }}
+        onMarkDone={async (item) => {
+          setPickOne((p) => ({ ...p, open: false }));
+          if (item.kind === 'chore') {
+            await handleCompleteChore(item);
+          } else {
+            await handleToggleTaskDone({ ...item, status: 'today' });
+          }
+        }}
+      />
+
+      {/* Toasts */}
+      <div className="toast-container" aria-live="polite">
+        {toasts.map((t) => (
+          <div key={t.id} className="toast">
+            <span>{t.message}</span>
+            {t.action && (
+              <button
+                type="button"
+                className="toast-action"
+                onClick={() => {
+                  dismissToast(t.id);
+                  t.action.onClick();
+                }}
+              >
+                {t.action.label}
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}

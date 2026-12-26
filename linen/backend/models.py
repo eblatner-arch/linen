@@ -1,0 +1,179 @@
+"""Pydantic v2 request models for Linen API."""
+
+from __future__ import annotations
+
+from typing import Literal
+from pydantic import BaseModel, Field
+
+TaskStatus = Literal["today", "inbox", "someday", "done"]
+EnergyLevel = Literal["low", "medium", "high"]
+OwnerScope = Literal["primary", "partner", "shared"]
+CadenceType = Literal["after_completion", "fixed_weekdays"]
+RoutineTime = Literal["morning", "afternoon", "evening", "weekly", "anytime"]
+ListAccent = Literal["fig", "sage", "honey", "clay", "chambray"]
+
+
+class TaskCreate(BaseModel):
+    title: str = Field(..., min_length=1, max_length=240)
+    notes: str = ""
+    status: TaskStatus = "today"
+    is_top3: bool = False
+    energy: EnergyLevel = "medium"
+    est_minutes: int | None = Field(default=15, ge=1, le=480)
+    owner: OwnerScope = "primary"
+    due_date: str | None = None
+    subtasks: list[str] = Field(default_factory=list)
+
+
+class TaskPatch(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=240)
+    notes: str | None = None
+    status: TaskStatus | None = None
+    is_top3: bool | None = None
+    energy: EnergyLevel | None = None
+    est_minutes: int | None = Field(default=None, ge=1, le=480)
+    owner: OwnerScope | None = None
+    due_date: str | None = None
+    sort_order: int | None = None
+
+
+class BatchDumpCreate(BaseModel):
+    text: str = Field(..., min_length=1)
+    owner: OwnerScope = "primary"
+    energy: EnergyLevel = "medium"
+
+
+class PromoteChoreRequest(BaseModel):
+    room: str = "General"
+    cadence_type: CadenceType = "after_completion"
+    interval_days: int = Field(default=7, ge=1, le=365)
+    weekdays: list[int] = Field(default_factory=list)
+    owner: OwnerScope | None = None
+
+
+class MoveToListRequest(BaseModel):
+    list_id: int
+    keep_task: bool = False
+
+
+class SubtaskCreate(BaseModel):
+    title: str = Field(..., min_length=1, max_length=200)
+
+
+class SubtaskPatch(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    is_done: bool | None = None
+    sort_order: int | None = None
+
+
+class ChoreCreate(BaseModel):
+    title: str = Field(..., min_length=1, max_length=200)
+    room: str = Field(default="General", min_length=1, max_length=60)
+    notes: str = ""
+    cadence_type: CadenceType = "after_completion"
+    interval_days: int = Field(default=7, ge=1, le=365)
+    weekdays: list[int] = Field(default_factory=list)
+    energy: EnergyLevel = "low"
+    est_minutes: int | None = Field(default=10, ge=1, le=480)
+    owner: OwnerScope = "shared"
+
+
+class ChorePatch(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    room: str | None = Field(default=None, min_length=1, max_length=60)
+    notes: str | None = None
+    cadence_type: CadenceType | None = None
+    interval_days: int | None = Field(default=None, ge=1, le=365)
+    weekdays: list[int] | None = None
+    energy: EnergyLevel | None = None
+    est_minutes: int | None = Field(default=None, ge=1, le=480)
+    owner: OwnerScope | None = None
+    is_active: bool | None = None
+
+
+class ChoreCompleteRequest(BaseModel):
+    completed_by: OwnerScope = "primary"
+
+
+class RoutineCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+    time_of_day: RoutineTime = "morning"
+    owner: OwnerScope = "primary"
+    steps: list[str] = Field(default_factory=list)
+
+
+class RoutinePatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    time_of_day: RoutineTime | None = None
+    owner: OwnerScope | None = None
+    sort_order: int | None = None
+
+
+class RoutineStepCreate(BaseModel):
+    title: str = Field(..., min_length=1, max_length=200)
+    est_minutes: int | None = Field(default=3, ge=1, le=120)
+
+
+class RoutineStepPatch(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    est_minutes: int | None = Field(default=None, ge=1, le=120)
+    sort_order: int | None = None
+
+
+class ListCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=80)
+    accent: ListAccent = "fig"
+    icon: str = "shopping-bag"
+
+
+class ListPatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+    accent: ListAccent | None = None
+    icon: str | None = None
+    sort_order: int | None = None
+
+
+class ListItemCreate(BaseModel):
+    title: str = Field(..., min_length=1, max_length=200)
+    note: str = ""
+    owner: OwnerScope = "shared"
+
+
+class ListItemPatch(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    note: str | None = None
+    owner: OwnerScope | None = None
+    is_checked: bool | None = None
+    sort_order: int | None = None
+
+
+class FocusSessionCreate(BaseModel):
+    task_id: int | None = None
+    chore_id: int | None = None
+    label: str = Field(..., min_length=1, max_length=200)
+    duration_minutes: int = Field(default=15, ge=1, le=180)
+
+
+class FocusSessionPatch(BaseModel):
+    completed: bool | None = None
+    duration_minutes: int | None = Field(default=None, ge=1, le=180)
+    ended: bool | None = None
+
+
+class SettingsPatch(BaseModel):
+    primary_member_name: str | None = Field(default=None, min_length=1, max_length=40)
+    partner_member_name: str | None = Field(default=None, min_length=1, max_length=40)
+    timezone: str | None = None
+    primary_notify_service: str | None = None
+    partner_notify_service: str | None = None
+    theme: Literal["light", "dark", "auto"] | None = None
+
+
+class NotifyNudgeRequest(BaseModel):
+    target: Literal["primary", "partner"] = "partner"
+    title: str = Field(default="Linen", max_length=120)
+    message: str = Field(..., min_length=1, max_length=500)
+
+
+class NotifyTestRequest(BaseModel):
+    target: Literal["primary", "partner"] = "primary"

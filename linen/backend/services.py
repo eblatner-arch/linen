@@ -1,0 +1,464 @@
+"""Domain logic for Linen: timezone helpers, chore freshness math, pick-one, HA notify, SSE broker."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import random
+import sqlite3
+from datetime import date, datetime, timedelta
+from typing import Any
+
+import httpx
+
+from .config import get_supervisor_token, get_tz
+
+WEEKDAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+
+
+def local_now(tz_name: str) -> datetime:
+    return datetime.now(get_tz(tz_name))
+
+
+def local_today(tz_name: str) -> date:
+    return local_now(tz_name).date()
+
+
+def day_key_for_routine(time_of_day: str, tz_name: str) -> str:
+    today = local_today(tz_name)
+    if time_of_day == "weekly":
+        iso_year, iso_week, _ = today.isocalendar()
+        return f"{iso_year}-W{iso_week:02d}"
+    return today.isoformat()
+
+
+def get_settings_dict(conn: sqlite3.Connection) -> dict[str, str]:
+    rows = conn.execute("SELECT key, value FROM settings").fetchall()
+    return {row["key"]: row["value"] for row in rows}
+
+
+def _parse_iso_date(val: str | None, tz_name: str) -> date | None:
+    if not val:
+        return None
+    try:
+        if "T" in val:
+            dt = datetime.fromisoformat(val)
+            if dt.tzinfo is not None:
+                return dt.astimezone(get_tz(tz_name)).date()
+            return dt.date()
+        return date.fromisoformat(val[:10])
+    except ValueError:
+        return None
+
+
+def next_weekday_date(from_date: date, weekdays: list[int], inclusive: bool = False) -> date:
+    """Return the next date whose weekday (0=Mon..6=Sun) is in weekdays."""
+    clean = sorted({int(d) % 7 for d in weekdays})
+    if not clean:
+        return from_date + timedelta(days=7)
+    start_offset = 0 if inclusive else 1
+    for offset in range(start_offset, 8):
+        cand = from_date + timedelta(days=offset)
+        if cand.weekday() in clean:
+            return cand
+    return from_date + timedelta(days=7)
+
+
+def compute_next_due_date(
+    cadence_type: str,
+    interval_days: int,
+    weekdays: list[int],
+    reference_date: date,
+    inclusive_weekday: bool = False,
+) -> date:
+    if cadence_type == "fixed_weekdays":
+        return next_weekday_date(reference_date, weekdays, inclusive=inclusive_weekday)
+    return reference_date + timedelta(days=max(1, int(interval_days)))
+
+
+def enrich_chore(row: sqlite3.Row | dict[str, Any], tz_name: str) -> dict[str, Any]:
+    data = dict(row)
+    today = local_today(tz_name)
+    try:
+        weekdays = [int(d) % 7 for d in json.loads(data.get("weekdays_json") or "[]")]
+    except (ValueError, TypeError):
+        weekdays = []
+    weekdays = sorted(set(weekdays))
+    data["weekdays"] = weekdays
+
+    cadence_type = data.get("cadence_type") or "after_completion"
+    interval_days = max(1, int(data.get("interval_days") or 7))
+
+    last_date = _parse_iso_date(data.get("last_completed_at"), tz_name)
+    stored_next = _parse_iso_date(data.get("next_due_date"), tz_name)
+
+    if stored_next is not None:
+        due = stored_next
+    elif last_date is not None:
+        due = compute_next_due_date(cadence_type, interval_days, weekdays, last_date)
+    else:
+        # Never completed yet: treat as gently ready to start
+        due = today
+
+    days_since_done = (today - last_date).days if last_date is not None else None
+    days_until_due = (due - today).days
+
+    if cadence_type == "fixed_weekdays" and weekdays:
+        cycle_len = max(1, _typical_weekday_gap(weekdays))
+    else:
+        cycle_len = interval_days
+
+    if last_date is None and stored_next is None:
+        freshness_pct = 0
+    elif days_until_due <= 0:
+        freshness_pct = 0
+    else:
+        freshness_pct = max(5, min(100, round((days_until_due / cycle_len) * 100)))
+
+    if days_until_due <= 0:
+        freshness_state = "ready"
+        if last_date is None:
+            status_label = "Ready whenever you are"
+        elif days_until_due == 0:
+            status_label = "Ready today"
+        else:
+            status_label = "Ready for a refresh"
+    elif days_until_due == 1:
+        freshness_state = "soon"
+        status_label = "Due tomorrow"
+    elif days_until_due == 2 and cycle_len >= 5:
+        freshness_state = "soon"
+        status_label = f"Fresh · {days_until_due}d left"
+    else:
+        freshness_state = "fresh"
+        status_label = f"Fresh · {days_until_due}d left"
+
+    if cadence_type == "fixed_weekdays" and weekdays:
+        day_list = ", ".join(WEEKDAY_NAMES[d] for d in weekdays)
+        cadence_label = f"Every {day_list}"
+    else:
+        cadence_label = (
+            "Daily · resets when done"
+            if interval_days == 1
+            else f"Every {interval_days}d · resets when done"
+        )
+
+    data["next_due_date"] = due.isoformat()
+    data["days_since_done"] = days_since_done
+    data["days_until_due"] = days_until_due
+    data["freshness_pct"] = freshness_pct
+    data["freshness_state"] = freshness_state
+    data["status_label"] = status_label
+    data["cadence_label"] = cadence_label
+    return data
+
+
+def _typical_weekday_gap(weekdays: list[int]) -> int:
+    if len(weekdays) <= 1:
+        return 7
+    sorted_days = sorted(set(weekdays))
+    gaps = [sorted_days[i + 1] - sorted_days[i] for i in range(len(sorted_days) - 1)]
+    gaps.append(7 - sorted_days[-1] + sorted_days[0])
+    return max(1, round(sum(gaps) / len(gaps)))
+
+
+def fetch_tasks(conn: sqlite3.Connection, status: str | None = None, owner: str | None = None) -> list[dict[str, Any]]:
+    clauses: list[str] = []
+    params: list[Any] = []
+    if status:
+        clauses.append("status = ?")
+        params.append(status)
+    if owner and owner != "all":
+        clauses.append("owner = ?")
+        params.append(owner)
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    rows = conn.execute(
+        f"""SELECT * FROM tasks {where}
+            ORDER BY is_top3 DESC, sort_order ASC, created_at ASC""",
+        params,
+    ).fetchall()
+    task_ids = [r["id"] for r in rows]
+    sub_map: dict[int, list[dict[str, Any]]] = {tid: [] for tid in task_ids}
+    if task_ids:
+        placeholders = ",".join("?" for _ in task_ids)
+        subs = conn.execute(
+            f"SELECT * FROM subtasks WHERE task_id IN ({placeholders}) ORDER BY sort_order ASC, id ASC",
+            task_ids,
+        ).fetchall()
+        for s in subs:
+            sub_map[s["task_id"]].append(dict(s))
+    result = []
+    for r in rows:
+        item = dict(r)
+        item["is_top3"] = bool(item["is_top3"])
+        item["is_sample"] = bool(item["is_sample"])
+        subs_list = sub_map.get(item["id"], [])
+        for s in subs_list:
+            s["is_done"] = bool(s["is_done"])
+        item["subtasks"] = subs_list
+        result.append(item)
+    return result
+
+
+def fetch_chores(conn: sqlite3.Connection, tz_name: str, include_inactive: bool = False) -> list[dict[str, Any]]:
+    sql = "SELECT * FROM chores"
+    if not include_inactive:
+        sql += " WHERE is_active = 1"
+    rows = conn.execute(sql).fetchall()
+    enriched = [enrich_chore(r, tz_name) for r in rows]
+    state_rank = {"ready": 0, "soon": 1, "fresh": 2}
+    enriched.sort(
+        key=lambda c: (
+            state_rank.get(c["freshness_state"], 2),
+            c["days_until_due"],
+            c["room"].lower(),
+            c["title"].lower(),
+        )
+    )
+    return enriched
+
+
+def fetch_routines(conn: sqlite3.Connection, tz_name: str) -> list[dict[str, Any]]:
+    routines = conn.execute(
+        "SELECT * FROM routines ORDER BY sort_order ASC, id ASC"
+    ).fetchall()
+    r_ids = [r["id"] for r in routines]
+    steps_map: dict[int, list[dict[str, Any]]] = {rid: [] for rid in r_ids}
+    if r_ids:
+        placeholders = ",".join("?" for _ in r_ids)
+        steps = conn.execute(
+            f"SELECT * FROM routine_steps WHERE routine_id IN ({placeholders}) ORDER BY sort_order ASC, id ASC",
+            r_ids,
+        ).fetchall()
+        comp_rows = conn.execute(
+            f"SELECT step_id, day_key, completed_at FROM routine_completions WHERE routine_id IN ({placeholders})",
+            r_ids,
+        ).fetchall()
+        comp_lookup = {(c["step_id"], c["day_key"]): c["completed_at"] for c in comp_rows}
+        routine_tod = {r["id"]: r["time_of_day"] for r in routines}
+        for s in steps:
+            dk = day_key_for_routine(routine_tod[s["routine_id"]], tz_name)
+            sd = dict(s)
+            sd["is_done"] = (s["id"], dk) in comp_lookup
+            sd["completed_at"] = comp_lookup.get((s["id"], dk))
+            steps_map[s["routine_id"]].append(sd)
+
+    out = []
+    for r in routines:
+        rd = dict(r)
+        rd["is_sample"] = bool(rd["is_sample"])
+        rd["day_key"] = day_key_for_routine(rd["time_of_day"], tz_name)
+        s_list = steps_map.get(r["id"], [])
+        rd["steps"] = s_list
+        rd["done_count"] = sum(1 for s in s_list if s["is_done"])
+        rd["total_count"] = len(s_list)
+        out.append(rd)
+    return out
+
+
+def fetch_lists(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    lists = conn.execute("SELECT * FROM lists ORDER BY sort_order ASC, id ASC").fetchall()
+    l_ids = [l["id"] for l in lists]
+    items_map: dict[int, list[dict[str, Any]]] = {lid: [] for lid in l_ids}
+    if l_ids:
+        placeholders = ",".join("?" for _ in l_ids)
+        items = conn.execute(
+            f"""SELECT * FROM list_items WHERE list_id IN ({placeholders})
+                ORDER BY is_checked ASC, sort_order ASC, id ASC""",
+            l_ids,
+        ).fetchall()
+        for it in items:
+            d = dict(it)
+            d["is_checked"] = bool(d["is_checked"])
+            items_map[it["list_id"]].append(d)
+
+    out = []
+    for l in lists:
+        ld = dict(l)
+        ld["is_sample"] = bool(ld["is_sample"])
+        il = items_map.get(l["id"], [])
+        ld["items"] = il
+        ld["open_count"] = sum(1 for i in il if not i["is_checked"])
+        ld["checked_count"] = sum(1 for i in il if i["is_checked"])
+        out.append(ld)
+    return out
+
+
+def fetch_today_focus_minutes(conn: sqlite3.Connection, tz_name: str) -> int:
+    today_prefix = local_today(tz_name).isoformat()
+    row = conn.execute(
+        """SELECT COALESCE(SUM(duration_minutes), 0) AS total
+           FROM focus_sessions
+           WHERE completed = 1 AND substr(started_at, 1, 10) = ?""",
+        (today_prefix,),
+    ).fetchone()
+    return int(row["total"]) if row else 0
+
+
+def build_bootstrap(conn: sqlite3.Connection) -> dict[str, Any]:
+    settings = get_settings_dict(conn)
+    tz_name = settings.get("timezone") or "America/New_York"
+    now = local_now(tz_name)
+    tasks = fetch_tasks(conn)
+    chores = fetch_chores(conn, tz_name)
+    routines = fetch_routines(conn, tz_name)
+    lists = fetch_lists(conn)
+    rooms = sorted({c["room"] for c in chores if c.get("room")})
+
+    today_str = now.date().isoformat()
+    done_today = [
+        t
+        for t in tasks
+        if t["status"] == "done" and (t.get("completed_at") or "")[:10] == today_str
+    ]
+    today_open = [t for t in tasks if t["status"] == "today"]
+    ready_chores = [c for c in chores if c["freshness_state"] == "ready"]
+
+    return {
+        "settings": settings,
+        "today": today_str,
+        "server_time": now.isoformat(timespec="seconds"),
+        "hour": now.hour,
+        "summary": {
+            "today_open": len(today_open),
+            "done_today": len(done_today),
+            "inbox_count": sum(1 for t in tasks if t["status"] == "inbox"),
+            "ready_chores": len(ready_chores),
+            "focus_minutes_today": fetch_today_focus_minutes(conn, tz_name),
+        },
+        "tasks": tasks,
+        "chores": chores,
+        "routines": routines,
+        "lists": lists,
+        "rooms": rooms,
+    }
+
+
+def pick_one_suggestion(
+    conn: sqlite3.Connection,
+    tz_name: str,
+    energy: str | None = None,
+    owner: str | None = None,
+    exclude_keys: set[str] | None = None,
+) -> dict[str, Any] | None:
+    exclude = exclude_keys or set()
+    candidates: list[tuple[int, dict[str, Any]]] = []
+
+    for t in fetch_tasks(conn, status="today"):
+        if owner and owner != "all" and t["owner"] != owner:
+            continue
+        if energy and energy != "all" and t["energy"] != energy:
+            continue
+        key = f"task:{t['id']}"
+        weight = 3 if t["is_top3"] else 2
+        if energy == "low" and (t.get("est_minutes") or 15) <= 10:
+            weight += 2
+        candidates.append(
+            (
+                weight,
+                {
+                    "key": key,
+                    "kind": "task",
+                    "id": t["id"],
+                    "title": t["title"],
+                    "notes": t.get("notes") or "",
+                    "energy": t["energy"],
+                    "est_minutes": t.get("est_minutes") or 15,
+                    "owner": t["owner"],
+                    "is_top3": t["is_top3"],
+                    "subtasks": t.get("subtasks") or [],
+                },
+            )
+        )
+
+    for c in fetch_chores(conn, tz_name):
+        if c["freshness_state"] != "ready":
+            continue
+        if owner and owner != "all" and c["owner"] != owner:
+            continue
+        if energy and energy != "all" and c["energy"] != energy:
+            continue
+        key = f"chore:{c['id']}"
+        weight = 2
+        if energy == "low" and (c.get("est_minutes") or 10) <= 10:
+            weight += 1
+        candidates.append(
+            (
+                weight,
+                {
+                    "key": key,
+                    "kind": "chore",
+                    "id": c["id"],
+                    "title": c["title"],
+                    "room": c["room"],
+                    "notes": c.get("notes") or "",
+                    "energy": c["energy"],
+                    "est_minutes": c.get("est_minutes") or 10,
+                    "owner": c["owner"],
+                    "status_label": c["status_label"],
+                },
+            )
+        )
+
+    if not candidates:
+        return None
+
+    filtered = [pair for pair in candidates if pair[1]["key"] not in exclude]
+    pool = filtered if filtered else candidates
+    pool.sort(key=lambda pair: pair[0], reverse=True)
+    top_weight = pool[0][0]
+    top_tier = [p[1] for p in pool if p[0] >= top_weight - 1]
+    return random.choice(top_tier)
+
+
+async def send_ha_notification(service_name: str, title: str, message: str) -> dict[str, Any]:
+    clean = service_name.strip()
+    if clean.startswith("notify."):
+        clean = clean[len("notify.") :]
+    if not clean:
+        return {"sent": False, "detail": "No notify service configured."}
+
+    token = get_supervisor_token()
+    if not token:
+        return {
+            "sent": False,
+            "detail": "Home Assistant Supervisor API is unavailable in local dev mode.",
+        }
+
+    url = f"http://supervisor/core/api/services/notify/{clean}"
+    headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+    payload = {"title": title, "message": message}
+    try:
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            resp = await client.post(url, headers=headers, json=payload)
+        if 200 <= resp.status_code < 300:
+            return {"sent": True, "detail": f"Sent to {clean}"}
+        return {"sent": False, "detail": f"HA returned HTTP {resp.status_code}"}
+    except httpx.HTTPError as exc:
+        return {"sent": False, "detail": f"Could not reach HA notify service: {exc}"}
+
+
+class EventBroker:
+    """Simple in-process pub/sub queue for SSE live sync across devices."""
+
+    def __init__(self) -> None:
+        self._subscribers: set[asyncio.Queue[str]] = set()
+
+    def subscribe(self) -> asyncio.Queue[str]:
+        q: asyncio.Queue[str] = asyncio.Queue(maxsize=32)
+        self._subscribers.add(q)
+        return q
+
+    def unsubscribe(self, q: asyncio.Queue[str]) -> None:
+        self._subscribers.discard(q)
+
+    async def publish(self, event_type: str = "refresh", payload: dict[str, Any] | None = None) -> None:
+        data = json.dumps({"type": event_type, **(payload or {})})
+        dead: list[asyncio.Queue[str]] = []
+        for q in self._subscribers:
+            try:
+                q.put_nowait(data)
+            except asyncio.QueueFull:
+                dead.append(q)
+        for q in dead:
+            self._subscribers.discard(q)
