@@ -26,25 +26,25 @@ import ChoreModal from './components/ChoreModal.jsx';
 function LinenMark() {
   return (
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <path d="M12 19V8" stroke="#3A6351" strokeWidth="1.9" strokeLinecap="round" />
+      <path d="M12 19V8" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
       <path
         d="M12 14.8C9 14.5 7 12.6 6.9 9.5C9.9 9.6 11.9 11.6 12 14.8Z"
-        stroke="#3A6351"
+        stroke="currentColor"
         strokeWidth="1.6"
         strokeLinejoin="round"
-        fill="#3A6351"
-        fillOpacity="0.14"
+        fill="currentColor"
+        fillOpacity="0.12"
       />
       <path
         d="M12 12.2C14.9 12 16.9 10.1 17 7.1C14.1 7.2 12.1 9.1 12 12.2Z"
-        stroke="#3A6351"
+        stroke="currentColor"
         strokeWidth="1.6"
         strokeLinejoin="round"
-        fill="#3A6351"
-        fillOpacity="0.24"
+        fill="currentColor"
+        fillOpacity="0.22"
       />
-      <path d="M8.6 19H15.4" stroke="#3A6351" strokeOpacity="0.82" strokeWidth="1.7" strokeLinecap="round" />
-      <circle cx="12" cy="5.7" r="1.25" fill="#9E5168" />
+      <path d="M8.6 19H15.4" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+      <circle cx="12" cy="5.7" r="1.25" fill="currentColor" />
     </svg>
   );
 }

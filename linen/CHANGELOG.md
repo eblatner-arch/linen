@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.5.1
+- Updated app icon (`?v=3`) and matching in-app header brand mark to the soft **dusty rosewood** (`#D891A5` → `#C4768E`) with crisp **warm deep espresso** (`#231A1D`) botanical plant linework and **no inner border line**.
+
 ## 1.5.0
 - **Redesigned app icon (`?v=2`):** Removed the rough inner edge border and switched to a crisp, sunlit warm linen ivory canvas with the botanical sage plant and a delicate fig-rose crown bud. Harmonized the in-app header brand mark to match.
 - **All 6 ADHD & Executive Function upgrades:**
