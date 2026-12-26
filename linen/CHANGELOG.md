@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.2.1
+- Added side-by-side **Test `<Primary>`** and **Test `<Partner>`** direct PWA push notification buttons (with subscribed device counts) in Settings.
+
 ## 1.2.0
 - Added native **PWA Web Push notifications (VAPID)** for iOS 16.4+ Home Screen PWAs and desktop browsers so tapping any reminder, handoff, or nudge launches Linen directly to the matching tab.
 - Auto-generates and stores a P-256 VAPID keypair in SQLite (private key never exposed to client or exports).

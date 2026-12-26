@@ -103,7 +103,7 @@ async def lifespan(_app: FastAPI):
             pass
 
 
-app = FastAPI(title="Linen — Daily Rhythm & Home", version="1.2.0", lifespan=lifespan)
+app = FastAPI(title="Linen — Daily Rhythm & Home", version="1.2.1", lifespan=lifespan)
 
 
 def _tz(conn) -> str:

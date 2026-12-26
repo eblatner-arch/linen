@@ -151,6 +151,26 @@ export default function SettingsView({
     }
   };
 
+  const handleTestMemberPush = async (member) => {
+    const label = member === 'partner' ? partnerName : primaryName;
+    try {
+      const res = await api.testPush({ member });
+      const results = res.results || [];
+      const sentCount = results.filter((r) => r.sent).length;
+      if (sentCount > 0) {
+        onToast?.(`Sent test push to ${label} (${sentCount} ${sentCount === 1 ? 'device' : 'devices'})`);
+      } else {
+        onToast?.(results[0]?.detail || `No subscribed PWA devices for ${label}`);
+      }
+      if (results.some((r) => r.expired)) onRefresh?.();
+    } catch (err) {
+      onToast?.(err.message);
+    }
+  };
+
+  const primaryDeviceCount = pushSubscriptions.filter((s) => s.member === 'primary').length;
+  const partnerDeviceCount = pushSubscriptions.filter((s) => s.member === 'partner').length;
+
   const handleRemoveSub = async (subId) => {
     try {
       await api.deletePushSubscription(subId);
@@ -271,6 +291,29 @@ export default function SettingsView({
                   </div>
                 </div>
               )}
+
+              <div className="notify-rule-controls" style={{ justifyContent: 'flex-start' }}>
+                <button
+                  type="button"
+                  className="btn btn-soft btn-sm"
+                  onClick={() => handleTestMemberPush('primary')}
+                >
+                  <Bell size={13} /> Test {primaryName}
+                  {primaryDeviceCount > 0 && (
+                    <span className="num" style={{ opacity: 0.72 }}>({primaryDeviceCount})</span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-soft btn-sm"
+                  onClick={() => handleTestMemberPush('partner')}
+                >
+                  <Bell size={13} /> Test {partnerName}
+                  {partnerDeviceCount > 0 && (
+                    <span className="num" style={{ opacity: 0.72 }}>({partnerDeviceCount})</span>
+                  )}
+                </button>
+              </div>
 
               {pushSubscriptions.length > 0 && (
                 <div style={{ marginTop: 12, borderTop: '1px solid var(--hairline)', paddingTop: 10 }}>
