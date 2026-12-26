@@ -231,6 +231,12 @@ export const api = {
     request(`/push/subscriptions/${id}`, { method: 'DELETE' }),
   testPush: (payload) =>
     request('/push/test', { method: 'POST', body: JSON.stringify(payload) }),
+  testAi: (payload) =>
+    request('/ai/test', { method: 'POST', body: JSON.stringify(payload) }),
+  parseAiDump: (payload) =>
+    request('/ai/parse-dump', { method: 'POST', body: JSON.stringify(payload) }),
+  commitAiDump: (items) =>
+    request('/ai/commit-dump', { method: 'POST', body: JSON.stringify({ items }) }),
   clearSampleData: () =>
     request('/sample-data/clear', { method: 'POST' }),
   exportUrl: () => `${API_BASE}/export`,

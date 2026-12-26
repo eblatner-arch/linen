@@ -1,25 +1,31 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
+  Check,
   ChevronDown,
   ChevronRight,
   Home,
+  Layers,
   ListChecks,
   ListTree,
   Mic,
   MicOff,
   Plus,
+  RefreshCw,
+  Square,
   Star,
   Trash2,
 } from 'lucide-react';
+import { api } from '../api.js';
 import { ownerChipClass, ownerLabel } from './TodayView.jsx';
 import { SheetModal } from '../components/SheetModal.jsx';
-import { isVoiceSupported, startVoiceCapture } from '../voice.js';
+import { isAudioRecordSupported, isVoiceSupported, startAudioRecorder, startVoiceCapture } from '../voice.js';
 
 export default function DumpView({
   data,
   ownerFilter,
   onBatchDump,
+  onCommitAiDump,
   onUpdateTask,
   onDeleteTask,
   onAddSubtask,
@@ -27,16 +33,36 @@ export default function DumpView({
   onPromoteChore,
   onMoveToList,
   onInspectTask,
+  onToast,
 }) {
   const settings = data.settings || {};
+  const geminiEnabled = settings.gemini_configured === '1';
+
   const [text, setText] = useState('');
+  const [captureOwner, setCaptureOwner] = useState(data.current_user?.member || 'primary');
   const [listening, setListening] = useState(false);
-  const voiceSupported = isVoiceSupported();
-  const [captureOwner, setCaptureOwner] = useState('primary');
+  const [recording, setRecording] = useState(false);
+  const [recSeconds, setRecSeconds] = useState(0);
+  const recorderRef = useRef(null);
+  const recTimerRef = useRef(null);
+
+  const [parsing, setParsing] = useState(false);
+  const [review, setReview] = useState(null); // { transcript, items: [{...item, _checked, _key}] }
+
   const [somedayOpen, setSomedayOpen] = useState(false);
   const [subDrafts, setSubDrafts] = useState({});
   const [breakingId, setBreakingId] = useState(null);
   const [listPickerTask, setListPickerTask] = useState(null);
+
+  const voiceSupported = isVoiceSupported();
+  const audioSupported = isAudioRecordSupported();
+
+  useEffect(() => {
+    return () => {
+      if (recTimerRef.current) clearInterval(recTimerRef.current);
+      recorderRef.current?.cancel?.();
+    };
+  }, []);
 
   const inboxItems = useMemo(
     () => (data.tasks || []).filter((t) => t.status === 'inbox' && (ownerFilter === 'all' || t.owner === ownerFilter)),
@@ -62,6 +88,88 @@ export default function DumpView({
     }
   };
 
+  const runSmartParse = async (payload) => {
+    setParsing(true);
+    try {
+      const res = await api.parseAiDump({ ...payload, default_owner: captureOwner });
+      if (!res.items?.length) {
+        onToast?.('Could not spot any clear items — try rephrasing.');
+        return;
+      }
+      setReview({
+        transcript: res.transcript || '',
+        model: res.model || '',
+        items: res.items.map((it, idx) => ({ ...it, _checked: true, _key: `${Date.now()}-${idx}` })),
+      });
+    } catch (err) {
+      onToast?.(err.message || 'Could not sort right now.');
+    } finally {
+      setParsing(false);
+    }
+  };
+
+  const handleSmartSortText = () => {
+    if (!text.trim() || parsing) return;
+    runSmartParse({ text: text.trim() });
+  };
+
+  const handleVoiceButton = async () => {
+    if (geminiEnabled && audioSupported) {
+      if (recording) {
+        // Stop recording and send clip to Gemini
+        if (recTimerRef.current) clearInterval(recTimerRef.current);
+        setRecording(false);
+        const active = recorderRef.current;
+        recorderRef.current = null;
+        if (!active) return;
+        try {
+          const { base64, mimeType } = await active.stop();
+          await runSmartParse({ audio_base64: base64, audio_mime: mimeType, text: text.trim() || undefined });
+        } catch (err) {
+          onToast?.(err.message || 'Could not read voice recording.');
+        }
+        return;
+      }
+
+      try {
+        const rec = await startAudioRecorder();
+        recorderRef.current = rec;
+        setRecSeconds(0);
+        setRecording(true);
+        recTimerRef.current = setInterval(() => {
+          setRecSeconds((s) => s + 1);
+        }, 1000);
+      } catch {
+        onToast?.('Microphone permission denied or unavailable.');
+      }
+      return;
+    }
+
+    // Fallback: free browser Web Speech dictation
+    if (listening) return;
+    setListening(true);
+    startVoiceCapture({
+      onTranscript: (spoken) =>
+        setText((prev) => (prev.trim() ? `${prev.trim()}\n${spoken}` : spoken)),
+      onEnd: () => setListening(false),
+      onError: (msg) => onToast?.(msg),
+    });
+  };
+
+  const handleCommitReview = async () => {
+    if (!review) return;
+    const chosen = review.items
+      .filter((it) => it._checked && it.title.trim())
+      .map(({ _checked, _key, recurrence_label, list_name, ...clean }) => clean);
+    if (!chosen.length) {
+      setReview(null);
+      return;
+    }
+    setReview(null);
+    setText('');
+    await onCommitAiDump(chosen);
+  };
+
   const handleQuickSub = (e, taskId) => {
     e.preventDefault();
     const val = (subDrafts[taskId] || '').trim();
@@ -70,6 +178,8 @@ export default function DumpView({
     setSubDrafts((p) => ({ ...p, [taskId]: '' }));
   };
 
+  const selectedReviewCount = review ? review.items.filter((i) => i._checked).length : 0;
+
   return (
     <div>
       <div className="view-header">
@@ -77,7 +187,9 @@ export default function DumpView({
           <div className="view-eyebrow">Unfiltered capture</div>
           <h1 className="view-title">Brain Dump</h1>
           <p className="view-whisper">
-            Get it out of your head first — sort it later. Paste a whole list to split each line automatically.
+            {geminiEnabled
+              ? 'Speak or paste a messy thought — Gemini will sort tasks, chores, and groceries for your review.'
+              : 'Get it out of your head first — sort it later. Paste a whole list to split each line automatically.'}
           </p>
         </div>
       </div>
@@ -85,7 +197,11 @@ export default function DumpView({
       <form className="dump-composer" onSubmit={handleCapture}>
         <textarea
           className="dump-textarea"
-          placeholder={'Type a thought, or paste multiple lines…\n- Call the pediatrician\n- Buy tape for wrapping\n- Wash guest towels'}
+          placeholder={
+            geminiEnabled
+              ? 'e.g., grab oat milk and apples, litter box every 2 days, call dentist tomorrow, clean hall closet'
+              : 'Type a thought, or paste multiple lines…\n- Call the pediatrician\n- Buy tape for wrapping\n- Wash guest towels'
+          }
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={handleKeyDown}
@@ -108,31 +224,58 @@ export default function DumpView({
               </button>
             ))}
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            {voiceSupported && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            {((geminiEnabled && audioSupported) || voiceSupported) && (
               <button
                 type="button"
-                className={`mic-btn ${listening ? 'listening' : ''}`}
-                onClick={() => {
-                  if (listening) return;
-                  setListening(true);
-                  startVoiceCapture({
-                    onTranscript: (spoken) =>
-                      setText((prev) => (prev.trim() ? `${prev.trim()}\n${spoken}` : spoken)),
-                    onEnd: () => setListening(false),
-                  });
-                }}
+                className={`mic-btn ${recording || listening ? 'listening' : ''}`}
+                onClick={handleVoiceButton}
+                disabled={parsing}
               >
-                {listening ? <MicOff size={14} /> : <Mic size={14} />}
-                {listening ? 'Listening…' : 'Speak'}
+                {recording ? (
+                  <>
+                    <Square size={11} fill="currentColor" />
+                    Stop &amp; Sort ({recSeconds}s)
+                  </>
+                ) : listening ? (
+                  <>
+                    <MicOff size={14} /> Listening…
+                  </>
+                ) : (
+                  <>
+                    <Mic size={14} /> {geminiEnabled && audioSupported ? 'Voice Dump' : 'Speak'}
+                  </>
+                )}
               </button>
             )}
-            <button type="submit" className="btn btn-primary btn-sm" disabled={!text.trim()}>
+
+            {geminiEnabled && (
+              <button
+                type="button"
+                className="btn btn-outline-fig btn-sm"
+                disabled={!text.trim() || parsing || recording}
+                onClick={handleSmartSortText}
+              >
+                <Layers size={14} /> {parsing ? 'Sorting…' : 'Smart Sort'}
+              </button>
+            )}
+
+            <button
+              type="submit"
+              className="btn btn-primary btn-sm"
+              disabled={!text.trim() || parsing || recording}
+            >
               <Plus size={14} /> Capture {text.includes('\n') ? 'lines' : ''}
             </button>
           </div>
         </div>
       </form>
+
+      {parsing && (
+        <div className="paper-card" style={{ marginBottom: 18, padding: '16px 20px', color: 'var(--ink-soft)', fontSize: 14 }}>
+          Quietly sorting your thoughts into tasks, chores, and lists…
+        </div>
+      )}
 
       <section className="paper-card" style={{ marginBottom: 18 }}>
         <div className="card-head">
@@ -307,6 +450,101 @@ export default function DumpView({
           </div>
         )}
       </section>
+
+      {/* Smart Sort Review Sheet */}
+      <SheetModal
+        open={Boolean(review)}
+        onClose={() => setReview(null)}
+        title="Review sorted items"
+        maxWidth={540}
+        footer={
+          <>
+            <button type="button" className="btn btn-soft" onClick={() => setReview(null)}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={selectedReviewCount === 0}
+              onClick={handleCommitReview}
+            >
+              Save {selectedReviewCount} {selectedReviewCount === 1 ? 'item' : 'items'}
+            </button>
+          </>
+        }
+      >
+        {review?.transcript && (
+          <div className="notify-rule" style={{ marginBottom: 14, fontSize: 13.5, color: 'var(--ink-soft)', fontStyle: 'italic' }}>
+            “{review.transcript}”
+          </div>
+        )}
+        <div className="task-list">
+          {(review?.items || []).map((it) => (
+            <div key={it._key} className="task-row" style={{ opacity: it._checked ? 1 : 0.55 }}>
+              <div className="task-row-main">
+                <button
+                  type="button"
+                  className={`check-circle sm ${it._checked ? 'checked' : ''}`}
+                  style={{ marginTop: 8 }}
+                  onClick={() =>
+                    setReview((prev) => ({
+                      ...prev,
+                      items: prev.items.map((x) =>
+                        x._key === it._key ? { ...x, _checked: !x._checked } : x
+                      ),
+                    }))
+                  }
+                  aria-label="Toggle item"
+                >
+                  {it._checked ? <Check size={11} strokeWidth={3} /> : null}
+                </button>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <input
+                    className="input"
+                    style={{ padding: '6px 10px', fontSize: 14, marginBottom: 6 }}
+                    value={it.title}
+                    onChange={(e) =>
+                      setReview((prev) => ({
+                        ...prev,
+                        items: prev.items.map((x) =>
+                          x._key === it._key ? { ...x, title: e.target.value } : x
+                        ),
+                      }))
+                    }
+                  />
+                  <div className="task-chips">
+                    {it.kind === 'list_item' && (
+                      <span className="chip chambray">List · {it.list_name || 'List'}</span>
+                    )}
+                    {it.kind === 'chore' && (
+                      <span className="chip clay" style={{ gap: 4 }}>
+                        <RefreshCw size={10} /> Chore · {it.room}
+                      </span>
+                    )}
+                    {it.kind === 'task' && (
+                      <span className="chip fig">Task · {it.status === 'today' ? 'Today' : it.status === 'someday' ? 'Someday' : 'Dump'}</span>
+                    )}
+                    {it.kind !== 'list_item' && (
+                      <span className="chip num">{it.est_minutes}m</span>
+                    )}
+                    {it.due_date && (
+                      <span className="chip num">{it.due_date}</span>
+                    )}
+                    {it.recurrence_label && (
+                      <span className="chip">{it.recurrence_label}</span>
+                    )}
+                  </div>
+                  {(it.subtasks || []).length > 0 && (
+                    <div style={{ marginTop: 6, fontSize: 12, color: 'var(--ink-muted)' }}>
+                      Steps: {it.subtasks.join(' · ')}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      </SheetModal>
 
       <SheetModal
         open={Boolean(listPickerTask)}

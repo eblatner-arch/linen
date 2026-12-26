@@ -788,3 +788,97 @@ def test_essentials_auto_breakdown_and_fresh_slate_sweep(client):
     assert by_id[stale["id"]]["due_date"] is None
     assert by_id[future["id"]]["status"] == "today"
     assert by_id[future["id"]]["due_date"] == tomorrow
+
+
+def test_gemini_privacy_parse_voice_text_commit_and_fallback(client, monkeypatch):
+    import json
+    from linen.backend import gemini_service
+
+    # 1. API key is NEVER leaked in /api/settings, /api/bootstrap, or /api/export
+    saved = client.patch(
+        "/api/settings",
+        json={"gemini_api_key": "AIzaSyTestSecretKey9876", "gemini_model": "gemini-3.1-flash-lite"},
+    ).json()
+    assert "gemini_api_key" not in saved
+    assert saved["gemini_configured"] == "1"
+    assert saved["gemini_key_hint"] == "••••9876"
+    assert "gemini_api_key" not in client.get("/api/bootstrap").json()["settings"]
+    assert "gemini_api_key" not in client.get("/api/export").json()["settings"]
+
+    # 2. Mock Gemini HTTP response for text + voice audio parse-dump
+    captured_parts = []
+
+    async def fake_call_gemini(_key, _model, parts, **_kw):
+        captured_parts.append(parts)
+        return {
+            "transcript": "oat milk, litter box every 2 days, and call the vet tomorrow",
+            "items": [
+                {"kind": "list_item", "title": "Oat milk", "list_name": "Groceries"},
+                {
+                    "kind": "chore",
+                    "title": "Scoop litter box",
+                    "room": "Laundry",
+                    "energy": "low",
+                    "est_minutes": 3,
+                    "recurrence": {"mode": "after_completion", "interval": 2, "unit": "days"},
+                },
+                {
+                    "kind": "task",
+                    "title": "Call the vet",
+                    "status": "today",
+                    "energy": "low",
+                    "est_minutes": 10,
+                    "due_date": "2026-12-27",
+                    "subtasks": ["Look up vet number", "Ask about annual visit"],
+                },
+            ],
+        }
+
+    monkeypatch.setattr(gemini_service, "_call_gemini", fake_call_gemini)
+
+    parsed = client.post(
+        "/api/ai/parse-dump",
+        json={"audio_base64": "AAAA", "audio_mime": "audio/mp4"},
+    )
+    assert parsed.status_code == 200
+    body = parsed.json()
+    assert "inline_data" in captured_parts[0][-1]
+    assert captured_parts[0][-1]["inline_data"]["mime_type"] == "audio/mp4"
+    assert len(body["items"]) == 3
+    kinds = {it["kind"] for it in body["items"]}
+    assert kinds == {"list_item", "chore", "task"}
+    groc_item = next(it for it in body["items"] if it["kind"] == "list_item")
+    assert groc_item["list_id"] is not None
+    assert groc_item["list_name"] == "Groceries"
+
+    # 3. Atomic commit-dump inserts list item, chore, and task with subtasks
+    commit = client.post("/api/ai/commit-dump", json={"items": body["items"]}).json()
+    assert commit["created"] == {"tasks": 1, "chores": 1, "list_items": 1}
+
+    vet_task = next(t for t in client.get("/api/tasks").json() if t["title"] == "Call the vet")
+    assert len(vet_task["subtasks"]) == 2
+    assert any(c["title"] == "Scoop litter box" for c in client.get("/api/chores").json())
+
+    # 4. auto-breakdown uses Gemini when available, falls back cleanly on error
+    async def fake_steps(_key, _model, _title, _notes=""):
+        return ["Open vet contact", "Tap call button", "Book morning slot"]
+
+    monkeypatch.setattr("linen.backend.main.ai_suggest_micro_steps", fake_steps)
+    t2 = client.post("/api/tasks", json={"title": "Book vet", "status": "today"}).json()
+    bd_ai = client.post(f"/api/tasks/{t2['id']}/auto-breakdown").json()
+    assert bd_ai["source"] == "gemini"
+    assert bd_ai["added"] == 3
+
+    async def broken_steps(*_a, **_kw):
+        return []
+
+    monkeypatch.setattr("linen.backend.main.ai_suggest_micro_steps", broken_steps)
+    t3 = client.post("/api/tasks", json={"title": "Clean kitchen sink", "status": "today"}).json()
+    bd_fb = client.post(f"/api/tasks/{t3['id']}/auto-breakdown").json()
+    assert bd_fb["source"] == "local"
+    assert bd_fb["added"] >= 3
+
+    # 5. Clear key removes it cleanly
+    cleared = client.patch("/api/settings", json={"clear_gemini_api_key": True}).json()
+    assert cleared["gemini_configured"] == "0"
+    assert cleared["gemini_key_hint"] == ""

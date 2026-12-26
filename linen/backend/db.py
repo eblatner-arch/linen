@@ -220,6 +220,8 @@ def init_db() -> None:
             "notify_handoff_lists": "0",
             "notify_last_morning_date": "",
             "notify_last_evening_date": "",
+            "gemini_api_key": "",
+            "gemini_model": "gemini-2.5-flash-lite",
             "theme": "light",
         }
         for k, v in defaults.items():

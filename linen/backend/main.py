@@ -16,6 +16,9 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from .config import validate_timezone
 from .db import get_conn, init_db
 from .models import (
+    AiCommitDumpRequest,
+    AiParseDumpRequest,
+    AiTestRequest,
     BatchDumpCreate,
     ChoreCompleteRequest,
     ChoreCreate,
@@ -42,6 +45,13 @@ from .models import (
     SubtaskPatch,
     TaskCreate,
     TaskPatch,
+)
+from .gemini_service import (
+    ALLOWED_MODELS,
+    DEFAULT_GEMINI_MODEL,
+    ai_suggest_micro_steps,
+    parse_brain_dump,
+    test_gemini_connection,
 )
 from .recurrence import (
     compute_next_occurrence,
@@ -110,7 +120,7 @@ async def lifespan(_app: FastAPI):
             pass
 
 
-app = FastAPI(title="Linen — Daily Rhythm & Home", version="1.5.1", lifespan=lifespan)
+app = FastAPI(title="Linen — Daily Rhythm & Home", version="1.6.0", lifespan=lifespan)
 
 
 def _current_user(request: Request, settings: dict[str, str]) -> dict[str, Any]:
@@ -409,9 +419,10 @@ async def sweep_stale_tasks() -> dict[str, Any]:
 @app.post("/api/tasks/{task_id}/auto-breakdown")
 async def auto_breakdown_task(task_id: int) -> dict[str, Any]:
     with get_conn() as conn:
-        task = conn.execute("SELECT id, title FROM tasks WHERE id = ?", (task_id,)).fetchone()
+        task = conn.execute("SELECT id, title, notes FROM tasks WHERE id = ?", (task_id,)).fetchone()
         if not task:
             raise HTTPException(status_code=404, detail="Task not found")
+        settings = get_settings_dict(conn)
         existing = {
             r["title"].strip().lower()
             for r in conn.execute("SELECT title FROM subtasks WHERE task_id = ?", (task_id,)).fetchall()
@@ -420,8 +431,24 @@ async def auto_breakdown_task(task_id: int) -> dict[str, Any]:
             "SELECT COALESCE(MAX(sort_order), 0) AS m FROM subtasks WHERE task_id = ?",
             (task_id,),
         ).fetchone()["m"]
+        task_title = task["title"]
+        task_notes = task["notes"] or ""
+
+    gemini_key = (settings.get("gemini_api_key") or "").strip()
+    gemini_model = settings.get("gemini_model") or DEFAULT_GEMINI_MODEL
+    steps: list[str] = []
+    source = "local"
+    if gemini_key:
+        ai_steps = await ai_suggest_micro_steps(gemini_key, gemini_model, task_title, task_notes)
+        if ai_steps:
+            steps = ai_steps
+            source = "gemini"
+    if not steps:
+        steps = suggest_micro_steps(task_title)
+
+    with get_conn() as conn:
         added = 0
-        for step in suggest_micro_steps(task["title"]):
+        for step in steps:
             if step.strip().lower() in existing:
                 continue
             added += 1
@@ -431,7 +458,7 @@ async def auto_breakdown_task(task_id: int) -> dict[str, Any]:
             )
         updated = [t for t in fetch_tasks(conn) if t["id"] == task_id][0]
     await _emit("tasks")
-    return {"added": added, "task": updated}
+    return {"added": added, "source": source, "task": updated}
 
 
 @app.post("/api/tasks/{task_id}/push-tomorrow")
@@ -1206,10 +1233,18 @@ def get_settings() -> dict[str, str]:
 async def patch_settings(body: SettingsPatch) -> dict[str, str]:
     data = body.model_dump(exclude_unset=True)
     with get_conn() as conn:
+        if data.get("clear_gemini_api_key"):
+            conn.execute(
+                "INSERT INTO settings(key, value) VALUES ('gemini_api_key', '') ON CONFLICT(key) DO UPDATE SET value = ''"
+            )
         for k, v in data.items():
-            if v is None:
+            if k == "clear_gemini_api_key" or v is None:
                 continue
-            if isinstance(v, bool):
+            if k == "gemini_api_key":
+                val = str(v).strip()
+                if not val:
+                    continue
+            elif isinstance(v, bool):
                 val = "1" if v else "0"
             else:
                 val = str(v).strip()
@@ -1231,6 +1266,172 @@ async def patch_settings(body: SettingsPatch) -> dict[str, str]:
         updated = sanitize_settings_for_client(get_settings_dict(conn))
     await _emit("settings")
     return updated
+
+
+# ---------- Google Gemini Smart Brain Dump (Voice + Text) ----------
+
+
+@app.get("/api/ai/models")
+def ai_models() -> dict[str, Any]:
+    return {"default": DEFAULT_GEMINI_MODEL, "models": ALLOWED_MODELS}
+
+
+@app.post("/api/ai/test")
+async def ai_test(body: AiTestRequest) -> dict[str, Any]:
+    with get_conn() as conn:
+        s = get_settings_dict(conn)
+    key = (body.api_key_override or "").strip() or (s.get("gemini_api_key") or "").strip()
+    model = (body.model_override or "").strip() or s.get("gemini_model") or DEFAULT_GEMINI_MODEL
+    if not key:
+        return {"ok": False, "model": model, "detail": "Enter a Gemini API key first."}
+    return await test_gemini_connection(key, model)
+
+
+@app.post("/api/ai/parse-dump")
+async def ai_parse_dump(body: AiParseDumpRequest, request: Request) -> dict[str, Any]:
+    has_text = bool(body.text and body.text.strip())
+    has_audio = bool(body.audio_base64 and body.audio_mime)
+    if not has_text and not has_audio:
+        raise HTTPException(status_code=400, detail="Provide text or voice audio to sort.")
+    if has_audio and len(body.audio_base64 or "") > 12_000_000:
+        raise HTTPException(status_code=413, detail="Voice clip is too large (keep under ~1 min).")
+
+    with get_conn() as conn:
+        s = get_settings_dict(conn)
+        tz_name = s.get("timezone") or "America/New_York"
+        now = local_now(tz_name)
+        lists = fetch_lists(conn)
+        chores = fetch_chores(conn, tz_name)
+        rooms = sorted({c["room"] for c in chores if c.get("room")} | {"Kitchen", "Living", "Bedroom", "Bath", "Laundry", "General"})
+        actor = _current_user(request, s)
+
+    key = (s.get("gemini_api_key") or "").strip()
+    if not key:
+        raise HTTPException(status_code=400, detail="Add your Gemini API key in Settings first.")
+
+    model = s.get("gemini_model") or DEFAULT_GEMINI_MODEL
+    context = {
+        "today": now.date().isoformat(),
+        "weekday": now.strftime("%A"),
+        "primary_name": s.get("primary_member_name") or "Me",
+        "partner_name": s.get("partner_member_name") or "Partner",
+        "default_owner": actor.get("member") or body.default_owner or "primary",
+        "lists": [{"id": l["id"], "name": l["name"]} for l in lists],
+        "rooms": rooms,
+    }
+    try:
+        return await parse_brain_dump(
+            key,
+            model,
+            text=body.text,
+            audio_base64=body.audio_base64,
+            audio_mime=body.audio_mime,
+            context=context,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Gemini could not parse that: {exc}")
+
+
+@app.post("/api/ai/commit-dump")
+async def ai_commit_dump(body: AiCommitDumpRequest) -> dict[str, Any]:
+    if not body.items:
+        return {"created": {"tasks": 0, "chores": 0, "list_items": 0}}
+
+    created_counts = {"tasks": 0, "chores": 0, "list_items": 0}
+    with get_conn() as conn:
+        tz_name = _tz(conn)
+        today = local_today(tz_name)
+        now_iso = local_now(tz_name).isoformat(timespec="seconds")
+        valid_lists = {r["id"] for r in conn.execute("SELECT id FROM lists").fetchall()}
+        fallback_list_id = next(iter(valid_lists), None)
+
+        for it in body.items:
+            title = it.title.strip()
+            if not title:
+                continue
+
+            if it.kind == "list_item" and (it.list_id in valid_lists or fallback_list_id is not None):
+                lid = it.list_id if it.list_id in valid_lists else fallback_list_id
+                max_sort = conn.execute(
+                    "SELECT COALESCE(MAX(sort_order), 0) AS m FROM list_items WHERE list_id = ?",
+                    (lid,),
+                ).fetchone()["m"]
+                conn.execute(
+                    """INSERT INTO list_items(list_id, title, note, owner, is_checked, sort_order, created_at)
+                       VALUES (?, ?, ?, ?, 0, ?, ?)""",
+                    (lid, title, it.notes.strip(), it.owner, int(max_sort) + 1, now_iso),
+                )
+                created_counts["list_items"] += 1
+            elif it.kind == "chore":
+                rec = normalize_recurrence(
+                    it.recurrence.model_dump() if it.recurrence else {"mode": "after_completion", "interval": 7, "unit": "days"}
+                )
+                cad_type, interval_days, wdays = legacy_columns_from_recurrence(rec)
+                next_due = (
+                    _safe_date(it.due_date, tz_name)
+                    if it.due_date
+                    else (today if rec["mode"] == "after_completion" else compute_next_occurrence(rec, today, inclusive=True))
+                ) or today
+                conn.execute(
+                    """INSERT INTO chores
+                       (title, room, notes, cadence_type, interval_days, weekdays_json, energy, est_minutes, owner, next_due_date, recurrence_json, is_essential, is_active, created_at, is_sample)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 0)""",
+                    (
+                        title,
+                        it.room.strip() or "General",
+                        it.notes.strip(),
+                        cad_type,
+                        interval_days,
+                        json.dumps(wdays),
+                        it.energy,
+                        it.est_minutes or 10,
+                        it.owner,
+                        next_due.isoformat(),
+                        json.dumps(rec),
+                        1 if it.is_essential else 0,
+                        now_iso,
+                    ),
+                )
+                created_counts["chores"] += 1
+            else:
+                rec = normalize_recurrence(it.recurrence.model_dump()) if it.recurrence else None
+                rec_json = json.dumps(rec) if rec else None
+                due = it.due_date or (today.isoformat() if it.status == "today" else None)
+                max_sort = conn.execute(
+                    "SELECT COALESCE(MAX(sort_order), 0) AS m FROM tasks WHERE status = ?",
+                    (it.status,),
+                ).fetchone()["m"]
+                cur = conn.execute(
+                    """INSERT INTO tasks
+                       (title, notes, status, is_top3, is_essential, energy, est_minutes, owner, due_date, recurrence_json, sort_order, created_at, updated_at, is_sample)
+                       VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)""",
+                    (
+                        title,
+                        it.notes.strip(),
+                        it.status,
+                        1 if it.is_essential else 0,
+                        it.energy,
+                        it.est_minutes or 15,
+                        it.owner,
+                        due,
+                        rec_json,
+                        int(max_sort) + 1,
+                        now_iso,
+                        now_iso,
+                    ),
+                )
+                tid = cur.lastrowid
+                for idx, sub in enumerate(it.subtasks):
+                    clean_sub = sub.strip()
+                    if clean_sub:
+                        conn.execute(
+                            "INSERT INTO subtasks(task_id, title, is_done, sort_order) VALUES (?, ?, 0, ?)",
+                            (tid, clean_sub, idx + 1),
+                        )
+                created_counts["tasks"] += 1
+
+    await _emit("all")
+    return {"created": created_counts}
 
 
 @app.get("/api/push/public-key")

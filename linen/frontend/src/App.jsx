@@ -380,6 +380,21 @@ export default function App() {
     }
   };
 
+  const handleCommitAiDump = async (items) => {
+    try {
+      const res = await api.commitAiDump(items);
+      await refresh();
+      const c = res.created || {};
+      const parts = [];
+      if (c.tasks) parts.push(`${c.tasks} ${c.tasks === 1 ? 'task' : 'tasks'}`);
+      if (c.chores) parts.push(`${c.chores} ${c.chores === 1 ? 'chore' : 'chores'}`);
+      if (c.list_items) parts.push(`${c.list_items} list ${c.list_items === 1 ? 'item' : 'items'}`);
+      pushToast(parts.length ? `Saved ${parts.join(' · ')}` : 'Saved');
+    } catch (err) {
+      pushToast(err.message);
+    }
+  };
+
   const handleAddSubtask = async (taskId, title) => {
     try {
       await api.addSubtask(taskId, title);
@@ -919,6 +934,7 @@ export default function App() {
             data={data}
             ownerFilter={ownerFilter}
             onBatchDump={handleBatchDump}
+            onCommitAiDump={handleCommitAiDump}
             onUpdateTask={handleUpdateTask}
             onDeleteTask={handleDeleteTask}
             onAddSubtask={handleAddSubtask}
@@ -926,6 +942,7 @@ export default function App() {
             onPromoteChore={handlePromoteChore}
             onMoveToList={handleMoveToList}
             onInspectTask={(task) => setInspector({ open: true, mode: 'edit', task, defaultStatus: 'inbox' })}
+            onToast={pushToast}
           />
         )}
 

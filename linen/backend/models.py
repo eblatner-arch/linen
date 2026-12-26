@@ -216,6 +216,9 @@ class SettingsPatch(BaseModel):
     notify_evening_target: NotifyTarget | None = None
     notify_handoff_enabled: bool | None = None
     notify_handoff_lists: bool | None = None
+    gemini_api_key: str | None = None
+    clear_gemini_api_key: bool = False
+    gemini_model: str | None = None
     theme: Literal["light", "dark", "auto"] | None = None
 
 
@@ -252,3 +255,35 @@ class PushSubscribeRequest(BaseModel):
 class PushTestRequest(BaseModel):
     subscription_id: int | None = None
     member: Literal["primary", "partner"] | None = None
+
+
+class AiTestRequest(BaseModel):
+    api_key_override: str | None = None
+    model_override: str | None = None
+
+
+class AiParseDumpRequest(BaseModel):
+    text: str | None = None
+    audio_base64: str | None = None
+    audio_mime: str | None = None
+    default_owner: OwnerScope = "primary"
+
+
+class AiCommitItem(BaseModel):
+    kind: Literal["task", "chore", "list_item"] = "task"
+    title: str = Field(..., min_length=1, max_length=240)
+    notes: str = ""
+    status: Literal["today", "inbox", "someday"] = "today"
+    owner: OwnerScope = "primary"
+    energy: EnergyLevel = "medium"
+    est_minutes: int | None = Field(default=15, ge=1, le=240)
+    due_date: str | None = None
+    is_essential: bool = False
+    room: str = "General"
+    list_id: int | None = None
+    recurrence: RecurrenceSpec | None = None
+    subtasks: list[str] = Field(default_factory=list)
+
+
+class AiCommitDumpRequest(BaseModel):
+    items: list[AiCommitItem] = Field(default_factory=list)

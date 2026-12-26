@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.6.0
+- Added **Google Gemini Smart Brain Dump (Voice + Text)**: speak or paste a messy paragraph and Gemini splits it into Tasks (with energy, duration, due dates & tiny micro-steps), Chores (with room & recurrence), and List items (routed to your real lists) in a calm review-before-saving sheet.
+- Added **Settings → Smart Brain Dump (Google Gemini)** with server-side API key storage (never leaked in API responses or backups), model picker (`gemini-2.5-flash-lite` recommended, `gemini-3.1-flash-lite`, `gemini-3.5-flash-lite`, `gemini-3.8-flash`), and live **Test key** button.
+- Upgraded **Suggest steps** micro-breakdown to use Gemini when configured, falling back seamlessly to built-in `$0` templates.
+- Added native `MediaRecorder` audio capture (`audio/mp4` on iOS Safari, `audio/webm` on Desktop) with live elapsed timer.
+
 ## 1.5.1
 - Updated app icon (`?v=3`) and matching in-app header brand mark to the soft **dusty rosewood** (`#D891A5` → `#C4768E`) with crisp **warm deep espresso** (`#231A1D`) botanical plant linework and **no inner border line**.
 

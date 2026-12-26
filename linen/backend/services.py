@@ -576,7 +576,15 @@ async def send_ha_notification(
 
 
 def sanitize_settings_for_client(settings: dict[str, str]) -> dict[str, str]:
-    return {k: v for k, v in settings.items() if not k.startswith("vapid_private")}
+    raw_gemini = (settings.get("gemini_api_key") or "").strip()
+    out = {
+        k: v
+        for k, v in settings.items()
+        if not k.startswith("vapid_private") and k != "gemini_api_key"
+    }
+    out["gemini_configured"] = "1" if raw_gemini else "0"
+    out["gemini_key_hint"] = f"••••{raw_gemini[-4:]}" if len(raw_gemini) >= 4 else ""
+    return out
 
 
 def ensure_vapid_keys(conn: sqlite3.Connection) -> tuple[str, str]:

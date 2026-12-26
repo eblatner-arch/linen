@@ -45,6 +45,13 @@ export default function SettingsView({
   const [previewInfo, setPreviewInfo] = useState({});
   const [confirmClear, setConfirmClear] = useState(false);
 
+  // Google Gemini Smart Brain Dump settings
+  const [geminiKeyInput, setGeminiKeyInput] = useState('');
+  const [geminiModel, setGeminiModel] = useState(settings?.gemini_model || 'gemini-2.5-flash-lite');
+  const [geminiTesting, setGeminiTesting] = useState(false);
+  const geminiConfigured = settings?.gemini_configured === '1';
+  const geminiKeyHint = settings?.gemini_key_hint || '';
+
   // Direct PWA Web Push state
   const pushEnv = useMemo(() => getPushEnvironment(), []);
   const [deviceEndpoint, setDeviceEndpoint] = useState(null);
@@ -87,6 +94,7 @@ export default function SettingsView({
     setEveningTarget(settings?.notify_evening_target || 'primary');
     setHandoffEnabled(settings?.notify_handoff_enabled === '1');
     setHandoffLists(settings?.notify_handoff_lists === '1');
+    setGeminiModel(settings?.gemini_model || 'gemini-2.5-flash-lite');
   }, [settings]);
 
   const handleSave = (e) => {
@@ -108,7 +116,30 @@ export default function SettingsView({
       notify_evening_target: eveningTarget,
       notify_handoff_enabled: handoffEnabled,
       notify_handoff_lists: handoffLists,
+      gemini_model: geminiModel,
+      ...(geminiKeyInput.trim() ? { gemini_api_key: geminiKeyInput.trim() } : {}),
     });
+    if (geminiKeyInput.trim()) setGeminiKeyInput('');
+  };
+
+  const handleTestGemini = async () => {
+    setGeminiTesting(true);
+    try {
+      const res = await api.testAi({
+        api_key_override: geminiKeyInput.trim() || undefined,
+        model_override: geminiModel,
+      });
+      onToast?.(res.ok ? res.detail : `Gemini error: ${res.detail}`);
+    } catch (err) {
+      onToast?.(err.message);
+    } finally {
+      setGeminiTesting(false);
+    }
+  };
+
+  const handleClearGeminiKey = () => {
+    onSaveSettings({ clear_gemini_api_key: true });
+    setGeminiKeyInput('');
   };
 
   const quickToggle = (field, nextVal, setter) => {
@@ -675,6 +706,78 @@ export default function SettingsView({
                 </button>
               </div>
             </form>
+          </div>
+        </section>
+
+        <section className="paper-card">
+          <div className="card-head">
+            <h2 className="card-title">Smart Brain Dump (Google Gemini)</h2>
+            {geminiConfigured && (
+              <span className="chip sage">Connected {geminiKeyHint}</span>
+            )}
+          </div>
+          <div className="card-body">
+            <p className="card-meta" style={{ marginTop: 0, marginBottom: 14, lineHeight: 1.5 }}>
+              Optional — powers voice &amp; text Smart Sort and sharper task breakdowns. Your API key stays server-side in SQLite and is never included in backups. With billing enabled on Google AI Studio, prompts are not used for model training.
+            </p>
+            <div className="field-row">
+              <div className="field">
+                <label className="field-label">Google AI Studio API key</label>
+                <input
+                  type="password"
+                  className="input"
+                  autoComplete="off"
+                  value={geminiKeyInput}
+                  onChange={(e) => setGeminiKeyInput(e.target.value)}
+                  placeholder={geminiConfigured ? `Saved (${geminiKeyHint}) — paste to replace` : 'AIza...'}
+                />
+              </div>
+              <div className="field">
+                <label className="field-label">Model</label>
+                <select
+                  className="select"
+                  value={geminiModel}
+                  onChange={(e) => setGeminiModel(e.target.value)}
+                >
+                  <option value="gemini-2.5-flash-lite">Gemini 2.5 Flash-Lite (~$0.08/mo · recommended)</option>
+                  <option value="gemini-3.1-flash-lite">Gemini 3.1 Flash-Lite (~$0.28/mo)</option>
+                  <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (~$0.44/mo)</option>
+                  <option value="gemini-3.8-flash">Gemini 3.8 Flash (heavier reasoning)</option>
+                </select>
+              </div>
+            </div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => {
+                  onSaveSettings({
+                    gemini_model: geminiModel,
+                    ...(geminiKeyInput.trim() ? { gemini_api_key: geminiKeyInput.trim() } : {}),
+                  });
+                  setGeminiKeyInput('');
+                }}
+              >
+                Save Gemini settings
+              </button>
+              <button
+                type="button"
+                className="btn btn-soft btn-sm"
+                disabled={geminiTesting}
+                onClick={handleTestGemini}
+              >
+                {geminiTesting ? 'Testing…' : 'Test key'}
+              </button>
+              {geminiConfigured && (
+                <button
+                  type="button"
+                  className="btn btn-danger-soft btn-sm"
+                  onClick={handleClearGeminiKey}
+                >
+                  Remove key
+                </button>
+              )}
+            </div>
           </div>
         </section>
 
