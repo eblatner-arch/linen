@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Bell, Send, Trash2 } from 'lucide-react';
+import { Bell, Heart, Send, Trash2 } from 'lucide-react';
 import { ConfirmModal, SheetModal } from './SheetModal.jsx';
 import RecurrencePicker from './RecurrencePicker.jsx';
 
@@ -26,6 +26,7 @@ export default function ChoreModal({
   const [energy, setEnergy] = useState('low');
   const [estMinutes, setEstMinutes] = useState(10);
   const [owner, setOwner] = useState('shared');
+  const [isEssential, setIsEssential] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [nudgeOpen, setNudgeOpen] = useState(false);
   const [nudgeTarget, setNudgeTarget] = useState('partner');
@@ -45,6 +46,7 @@ export default function ChoreModal({
       setEnergy(chore.energy || 'low');
       setEstMinutes(chore.est_minutes || 10);
       setOwner(chore.owner || 'shared');
+      setIsEssential(Boolean(chore.is_essential));
     } else {
       setTitle('');
       setRoom('Kitchen');
@@ -54,6 +56,7 @@ export default function ChoreModal({
       setEnergy('low');
       setEstMinutes(10);
       setOwner('shared');
+      setIsEssential(false);
     }
     setConfirmDelete(false);
     setNudgeOpen(false);
@@ -73,6 +76,7 @@ export default function ChoreModal({
       energy,
       est_minutes: Number(estMinutes) || 10,
       owner,
+      is_essential: isEssential,
     };
     if (isEdit) {
       onUpdate(chore.id, payload);
@@ -189,6 +193,17 @@ export default function ChoreModal({
                 </button>
               ))}
             </div>
+          </div>
+
+          <div className="field">
+            <button
+              type="button"
+              className={`btn ${isEssential ? 'btn-sage' : 'btn-soft'}`}
+              onClick={() => setIsEssential((v) => !v)}
+            >
+              <Heart size={14} fill={isEssential ? 'currentColor' : 'none'} />
+              {isEssential ? 'Essential (shown on Low-Spoon days)' : 'Mark Essential'}
+            </button>
           </div>
 
           <div className="field">

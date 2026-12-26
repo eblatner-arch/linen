@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { Bell, CalendarArrowUp, Check, Plus, Send, Star, Timer, Trash2, X } from 'lucide-react';
+import { Bell, CalendarArrowUp, Check, Heart, ListTree, Mic, MicOff, Plus, Send, Star, Timer, Trash2, X } from 'lucide-react';
 import { SheetModal, ConfirmModal } from './SheetModal.jsx';
 import RecurrencePicker from './RecurrencePicker.jsx';
+import { isVoiceSupported, startVoiceCapture } from '../voice.js';
 
 export default function TaskInspector({
   open,
@@ -18,6 +19,7 @@ export default function TaskInspector({
   onAddSubtask,
   onToggleSubtask,
   onDeleteSubtask,
+  onAutoBreakdown,
   onStartTimer,
   onSendNudge,
 }) {
@@ -26,6 +28,7 @@ export default function TaskInspector({
   const [notes, setNotes] = useState('');
   const [status, setStatus] = useState(defaultStatus);
   const [isTop3, setIsTop3] = useState(false);
+  const [isEssential, setIsEssential] = useState(false);
   const [energy, setEnergy] = useState('medium');
   const [estMinutes, setEstMinutes] = useState(15);
   const [owner, setOwner] = useState('primary');
@@ -36,6 +39,8 @@ export default function TaskInspector({
   const [nudgeOpen, setNudgeOpen] = useState(false);
   const [nudgeTarget, setNudgeTarget] = useState('partner');
   const [nudgeMsg, setNudgeMsg] = useState('');
+  const [listening, setListening] = useState(false);
+  const voiceSupported = isVoiceSupported();
 
   const primaryName = settings?.primary_member_name || 'Me';
   const partnerName = settings?.partner_member_name || 'Partner';
@@ -47,6 +52,7 @@ export default function TaskInspector({
       setNotes('');
       setStatus(defaultStatus);
       setIsTop3(false);
+      setIsEssential(false);
       setEnergy('medium');
       setEstMinutes(15);
       setOwner('primary');
@@ -57,6 +63,7 @@ export default function TaskInspector({
       setNotes(task.notes || '');
       setStatus(task.status || 'today');
       setIsTop3(Boolean(task.is_top3));
+      setIsEssential(Boolean(task.is_essential));
       setEnergy(task.energy || 'medium');
       setEstMinutes(task.est_minutes || 15);
       setOwner(task.owner || 'primary');
@@ -79,6 +86,7 @@ export default function TaskInspector({
       notes: notes.trim(),
       status,
       is_top3: status === 'today' ? isTop3 : false,
+      is_essential: isEssential,
       energy,
       est_minutes: Number(estMinutes) || 15,
       owner,
@@ -132,13 +140,35 @@ export default function TaskInspector({
         <form onSubmit={handleSave}>
           <div className="field">
             <label className="field-label">What needs doing</label>
-            <input
-              className="input"
-              autoFocus={isCreate}
-              placeholder="Write it down simply…"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-            />
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              <input
+                className="input"
+                autoFocus={isCreate}
+                placeholder="Write it down simply…"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+              />
+              {voiceSupported && (
+                <button
+                  type="button"
+                  className={`mic-btn ${listening ? 'listening' : ''}`}
+                  style={{ height: 42, padding: '0 12px' }}
+                  onClick={() => {
+                    if (listening) return;
+                    setListening(true);
+                    startVoiceCapture({
+                      onTranscript: (spoken) =>
+                        setTitle((prev) => (prev ? `${prev} ${spoken}` : spoken)),
+                      onEnd: () => setListening(false),
+                    });
+                  }}
+                  title="Dictate task"
+                  aria-label="Dictate task"
+                >
+                  {listening ? <MicOff size={16} /> : <Mic size={16} />}
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="field">
@@ -219,24 +249,43 @@ export default function TaskInspector({
 
           <RecurrencePicker value={recurrence} onChange={setRecurrence} allowNone />
 
-          {status === 'today' && (
-            <div className="field">
+          <div className="field" style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+            {status === 'today' && (
               <button
                 type="button"
                 className={`btn ${isTop3 ? 'btn-primary' : 'btn-soft'}`}
                 onClick={() => setIsTop3((v) => !v)}
               >
                 <Star size={14} fill={isTop3 ? 'currentColor' : 'none'} />
-                {isTop3 ? 'Pinned as Today Anchor' : 'Pin as Today Anchor (Top 3)'}
+                {isTop3 ? 'Pinned as Anchor' : 'Pin as Anchor'}
               </button>
-            </div>
-          )}
+            )}
+            <button
+              type="button"
+              className={`btn ${isEssential ? 'btn-sage' : 'btn-soft'}`}
+              onClick={() => setIsEssential((v) => !v)}
+            >
+              <Heart size={14} fill={isEssential ? 'currentColor' : 'none'} />
+              {isEssential ? 'Essential' : 'Mark Essential'}
+            </button>
+          </div>
         </form>
 
         {!isCreate && (
           <>
             <div className="field" style={{ borderTop: '1px solid var(--hairline)', paddingTop: 14 }}>
-              <label className="field-label">Break into tiny steps</label>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+                <label className="field-label" style={{ margin: 0 }}>Break into tiny steps</label>
+                {onAutoBreakdown && (
+                  <button
+                    type="button"
+                    className="triage-btn"
+                    onClick={() => onAutoBreakdown(task.id)}
+                  >
+                    <ListTree size={12} /> Suggest steps
+                  </button>
+                )}
+              </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 8 }}>
                 {(task.subtasks || []).map((s) => (
                   <div key={s.id} className={`subtask-item ${s.is_done ? 'done' : ''}`}>

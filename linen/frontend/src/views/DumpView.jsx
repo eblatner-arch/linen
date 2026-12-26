@@ -5,12 +5,16 @@ import {
   ChevronRight,
   Home,
   ListChecks,
+  ListTree,
+  Mic,
+  MicOff,
   Plus,
   Star,
   Trash2,
 } from 'lucide-react';
 import { ownerChipClass, ownerLabel } from './TodayView.jsx';
 import { SheetModal } from '../components/SheetModal.jsx';
+import { isVoiceSupported, startVoiceCapture } from '../voice.js';
 
 export default function DumpView({
   data,
@@ -19,12 +23,15 @@ export default function DumpView({
   onUpdateTask,
   onDeleteTask,
   onAddSubtask,
+  onAutoBreakdown,
   onPromoteChore,
   onMoveToList,
   onInspectTask,
 }) {
   const settings = data.settings || {};
   const [text, setText] = useState('');
+  const [listening, setListening] = useState(false);
+  const voiceSupported = isVoiceSupported();
   const [captureOwner, setCaptureOwner] = useState('primary');
   const [somedayOpen, setSomedayOpen] = useState(false);
   const [subDrafts, setSubDrafts] = useState({});
@@ -101,9 +108,29 @@ export default function DumpView({
               </button>
             ))}
           </div>
-          <button type="submit" className="btn btn-primary btn-sm" disabled={!text.trim()}>
-            <Plus size={14} /> Capture {text.includes('\n') ? 'lines' : ''}
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            {voiceSupported && (
+              <button
+                type="button"
+                className={`mic-btn ${listening ? 'listening' : ''}`}
+                onClick={() => {
+                  if (listening) return;
+                  setListening(true);
+                  startVoiceCapture({
+                    onTranscript: (spoken) =>
+                      setText((prev) => (prev.trim() ? `${prev.trim()}\n${spoken}` : spoken)),
+                    onEnd: () => setListening(false),
+                  });
+                }}
+              >
+                {listening ? <MicOff size={14} /> : <Mic size={14} />}
+                {listening ? 'Listening…' : 'Speak'}
+              </button>
+            )}
+            <button type="submit" className="btn btn-primary btn-sm" disabled={!text.trim()}>
+              <Plus size={14} /> Capture {text.includes('\n') ? 'lines' : ''}
+            </button>
+          </div>
         </div>
       </form>
 
@@ -198,20 +225,33 @@ export default function DumpView({
                   </div>
 
                   {breakingId === t.id && (
-                    <form className="inline-add" onSubmit={(e) => handleQuickSub(e, t.id)}>
-                      <Plus size={14} color="var(--ink-muted)" />
-                      <input
-                        autoFocus
-                        placeholder="Smallest first step…"
-                        value={subDrafts[t.id] || ''}
-                        onChange={(e) =>
-                          setSubDrafts((prev) => ({ ...prev, [t.id]: e.target.value }))
-                        }
-                      />
-                      <button type="submit" className="btn btn-sm btn-soft">
-                        Add
-                      </button>
-                    </form>
+                    <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      <form className="inline-add" style={{ marginTop: 0 }} onSubmit={(e) => handleQuickSub(e, t.id)}>
+                        <Plus size={14} color="var(--ink-muted)" />
+                        <input
+                          autoFocus
+                          placeholder="Smallest first step…"
+                          value={subDrafts[t.id] || ''}
+                          onChange={(e) =>
+                            setSubDrafts((prev) => ({ ...prev, [t.id]: e.target.value }))
+                          }
+                        />
+                        <button type="submit" className="btn btn-sm btn-soft">
+                          Add
+                        </button>
+                      </form>
+                      {onAutoBreakdown && (
+                        <div>
+                          <button
+                            type="button"
+                            className="triage-btn"
+                            onClick={() => onAutoBreakdown(t.id)}
+                          >
+                            <ListTree size={11} /> Suggest tiny steps
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   )}
                 </div>
               ))}

@@ -160,6 +160,7 @@ def enrich_chore(row: sqlite3.Row | dict[str, Any], tz_name: str) -> dict[str, A
     data["status_label"] = status_label
     data["cadence_label"] = format_recurrence_label(rec)
     data["is_top3"] = bool(data.get("is_top3"))
+    data["is_essential"] = bool(data.get("is_essential"))
     return data
 
 
@@ -201,6 +202,7 @@ def fetch_tasks(conn: sqlite3.Connection, status: str | None = None, owner: str 
     for r in rows:
         item = dict(r)
         item["is_top3"] = bool(item["is_top3"])
+        item["is_essential"] = bool(item.get("is_essential"))
         item["is_sample"] = bool(item["is_sample"])
         raw_rec = None
         if item.get("recurrence_json"):
@@ -941,6 +943,55 @@ async def run_scheduled_notifications_tick(
         )
         events.append({"kind": kind, "title": title, "message": message, "results": results})
     return events
+
+
+def suggest_micro_steps(title: str) -> list[str]:
+    """Zero-cost, instant domain-smart micro-step starter templates for task initiation."""
+    low = (title or "").lower()
+
+    if any(w in low for w in ("kitchen", "dish", "dishwasher", "counter", "sink", "stove", "fridge")):
+        return [
+            "Clear just trash and recyclables off the counter",
+            "Stack dirty dishes neatly beside the sink",
+            "Load the top rack or wash 3 easy pieces",
+            "Quick wipe of the main counter space",
+        ]
+    if any(w in low for w in ("laundry", "wash", "fold", "clothes", "sheet", "towel", "blanket")):
+        return [
+            "Gather the basket and carry it to the machine",
+            "Toss one quick load in and press start",
+            "Move the finished load or fold just 5 items",
+        ]
+    if any(w in low for w in ("litter", "cat", "dog", "pet", "feed", "walk")):
+        return [
+            "Grab the bag/scoop or leash right now",
+            "Do the single quick care step (2 minutes)",
+            "Wash hands and put supplies back",
+        ]
+    if any(w in low for w in ("clean", "tidy", "vacuum", "declutter", "closet", "room", "desk", "bath", "toilet", "shower", "sweep", "mop")):
+        return [
+            "Put on one song or a 5-minute timer",
+            "Grab a tray/bag for trash and out-of-place items",
+            "Reset one tiny surface or corner first",
+            "Stop after 5 minutes — or keep going if it feels easy",
+        ]
+    if any(w in low for w in ("call", "email", "text", "reply", "doctor", "dentist", "vet", "appointment", "book", "schedule", "bill", "tax", "pay", "form", "cancel", "insurance")):
+        return [
+            "Open the app, contact, or website only",
+            "Write down the one question or info you need",
+            "Send the short message or tap submit",
+        ]
+    if any(w in low for w in ("grocery", "shop", "errand", "return", "pack", "mail", "drop off", "target", "store", "amazon")):
+        return [
+            "Put the item, bag, or list right by the door",
+            "Check hours or grab the return code/receipt",
+            "Finish the quick drop-off or order",
+        ]
+    return [
+        "Set out the single thing you need to begin",
+        "Spend just 2 minutes on the easiest tiny piece",
+        "Pause and decide whether to finish or stop here",
+    ]
 
 
 class EventBroker:

@@ -78,6 +78,7 @@ from .services import (
     send_ha_notification,
     send_web_push_subscription,
     send_web_push_to_member,
+    suggest_micro_steps,
 )
 
 broker = EventBroker()
@@ -109,7 +110,7 @@ async def lifespan(_app: FastAPI):
             pass
 
 
-app = FastAPI(title="Linen — Daily Rhythm & Home", version="1.4.0", lifespan=lifespan)
+app = FastAPI(title="Linen — Daily Rhythm & Home", version="1.5.0", lifespan=lifespan)
 
 
 def _current_user(request: Request, settings: dict[str, str]) -> dict[str, Any]:
@@ -199,13 +200,14 @@ async def create_task(body: TaskCreate, request: Request) -> dict[str, Any]:
         rec_json = json.dumps(rec) if rec else None
         cur = conn.execute(
             """INSERT INTO tasks
-               (title, notes, status, is_top3, energy, est_minutes, owner, due_date, recurrence_json, sort_order, completed_at, created_at, updated_at, is_sample)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)""",
+               (title, notes, status, is_top3, is_essential, energy, est_minutes, owner, due_date, recurrence_json, sort_order, completed_at, created_at, updated_at, is_sample)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)""",
             (
                 body.title.strip(),
                 body.notes.strip(),
                 body.status,
                 1 if body.is_top3 and body.status == "today" else 0,
+                1 if body.is_essential else 0,
                 body.energy,
                 body.est_minutes,
                 body.owner,
@@ -289,6 +291,7 @@ async def update_task(task_id: int, body: TaskPatch, request: Request) -> dict[s
         notes = data.get("notes", existing["notes"]).strip() if "notes" in data else existing["notes"]
         status = data.get("status", existing["status"])
         is_top3 = int(bool(data["is_top3"])) if "is_top3" in data else int(existing["is_top3"])
+        is_essential = int(bool(data["is_essential"])) if "is_essential" in data else int(existing["is_essential"])
         energy = data.get("energy", existing["energy"])
         est_minutes = data.get("est_minutes", existing["est_minutes"])
         owner = data.get("owner", existing["owner"])
@@ -311,10 +314,10 @@ async def update_task(task_id: int, body: TaskPatch, request: Request) -> dict[s
 
         conn.execute(
             """UPDATE tasks
-               SET title=?, notes=?, status=?, is_top3=?, energy=?, est_minutes=?,
+               SET title=?, notes=?, status=?, is_top3=?, is_essential=?, energy=?, est_minutes=?,
                    owner=?, due_date=?, recurrence_json=?, sort_order=?, completed_at=?, updated_at=?
                WHERE id=?""",
-            (title, notes, status, is_top3, energy, est_minutes, owner, due_date, rec_json, sort_order, completed_at, now_iso, task_id),
+            (title, notes, status, is_top3, is_essential, energy, est_minutes, owner, due_date, rec_json, sort_order, completed_at, now_iso, task_id),
         )
 
         # Auto-spawn next occurrence when a repeating task transitions to done
@@ -331,9 +334,9 @@ async def update_task(task_id: int, body: TaskPatch, request: Request) -> dict[s
                 ).fetchone()["m"]
                 cur_next = conn.execute(
                     """INSERT INTO tasks
-                       (title, notes, status, is_top3, energy, est_minutes, owner, due_date, recurrence_json, sort_order, created_at, updated_at, is_sample)
-                       VALUES (?, ?, 'today', 0, ?, ?, ?, ?, ?, ?, ?, ?, 0)""",
-                    (title, notes, energy, est_minutes, owner, next_due.isoformat(), rec_json, int(max_sort) + 1, now_iso, now_iso),
+                       (title, notes, status, is_top3, is_essential, energy, est_minutes, owner, due_date, recurrence_json, sort_order, created_at, updated_at, is_sample)
+                       VALUES (?, ?, 'today', 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)""",
+                    (title, notes, is_essential, energy, est_minutes, owner, next_due.isoformat(), rec_json, int(max_sort) + 1, now_iso, now_iso),
                 )
                 spawned_id = cur_next.lastrowid
                 orig_subs = conn.execute(
@@ -376,6 +379,59 @@ async def delete_task(task_id: int) -> dict[str, Any]:
             raise HTTPException(status_code=404, detail="Task not found")
     await _emit("tasks")
     return {"deleted": True, "id": task_id}
+
+
+@app.post("/api/tasks/sweep-stale")
+async def sweep_stale_tasks() -> dict[str, Any]:
+    with get_conn() as conn:
+        tz_name = _tz(conn)
+        today_str = local_today(tz_name).isoformat()
+        now_iso = local_now(tz_name).isoformat(timespec="seconds")
+        rows = conn.execute(
+            """SELECT id FROM tasks
+               WHERE status = 'today' AND due_date IS NOT NULL AND due_date < ?""",
+            (today_str,),
+        ).fetchall()
+        ids = [r["id"] for r in rows]
+        if ids:
+            placeholders = ",".join("?" for _ in ids)
+            conn.execute(
+                f"""UPDATE tasks
+                    SET status = 'inbox', is_top3 = 0, due_date = NULL, updated_at = ?
+                    WHERE id IN ({placeholders})""",
+                [now_iso, *ids],
+            )
+    if ids:
+        await _emit("tasks")
+    return {"swept": len(ids), "ids": ids}
+
+
+@app.post("/api/tasks/{task_id}/auto-breakdown")
+async def auto_breakdown_task(task_id: int) -> dict[str, Any]:
+    with get_conn() as conn:
+        task = conn.execute("SELECT id, title FROM tasks WHERE id = ?", (task_id,)).fetchone()
+        if not task:
+            raise HTTPException(status_code=404, detail="Task not found")
+        existing = {
+            r["title"].strip().lower()
+            for r in conn.execute("SELECT title FROM subtasks WHERE task_id = ?", (task_id,)).fetchall()
+        }
+        max_sort = conn.execute(
+            "SELECT COALESCE(MAX(sort_order), 0) AS m FROM subtasks WHERE task_id = ?",
+            (task_id,),
+        ).fetchone()["m"]
+        added = 0
+        for step in suggest_micro_steps(task["title"]):
+            if step.strip().lower() in existing:
+                continue
+            added += 1
+            conn.execute(
+                "INSERT INTO subtasks(task_id, title, is_done, sort_order) VALUES (?, ?, 0, ?)",
+                (task_id, step, int(max_sort) + added),
+            )
+        updated = [t for t in fetch_tasks(conn) if t["id"] == task_id][0]
+    await _emit("tasks")
+    return {"added": added, "task": updated}
 
 
 @app.post("/api/tasks/{task_id}/push-tomorrow")
@@ -572,8 +628,8 @@ async def create_chore(body: ChoreCreate, request: Request) -> dict[str, Any]:
             next_due = compute_next_occurrence(rec, today, inclusive=True)
         cur = conn.execute(
             """INSERT INTO chores
-               (title, room, notes, cadence_type, interval_days, weekdays_json, energy, est_minutes, owner, next_due_date, recurrence_json, is_active, created_at, is_sample)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 0)""",
+               (title, room, notes, cadence_type, interval_days, weekdays_json, energy, est_minutes, owner, next_due_date, recurrence_json, is_essential, is_active, created_at, is_sample)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 0)""",
             (
                 body.title.strip(),
                 body.room.strip() or "General",
@@ -586,6 +642,7 @@ async def create_chore(body: ChoreCreate, request: Request) -> dict[str, Any]:
                 body.owner,
                 next_due.isoformat(),
                 json.dumps(rec),
+                1 if body.is_essential else 0,
                 now_iso,
             ),
         )
@@ -649,6 +706,7 @@ async def update_chore(chore_id: int, body: ChorePatch, request: Request) -> dic
         est_minutes = data.get("est_minutes", existing["est_minutes"])
         owner = data.get("owner", existing["owner"])
         is_top3 = int(bool(data["is_top3"])) if "is_top3" in data else int(existing["is_top3"])
+        is_essential = int(bool(data["is_essential"])) if "is_essential" in data else int(existing["is_essential"])
         is_active = int(bool(data["is_active"])) if "is_active" in data else int(existing["is_active"])
 
         # Recalculate next_due_date if explicitly supplied or cadence changed
@@ -672,9 +730,9 @@ async def update_chore(chore_id: int, body: ChorePatch, request: Request) -> dic
         conn.execute(
             """UPDATE chores
                SET title=?, room=?, notes=?, cadence_type=?, interval_days=?, weekdays_json=?,
-                   energy=?, est_minutes=?, owner=?, next_due_date=?, recurrence_json=?, is_top3=?, is_active=?
+                   energy=?, est_minutes=?, owner=?, next_due_date=?, recurrence_json=?, is_top3=?, is_essential=?, is_active=?
                WHERE id=?""",
-            (title, room, notes, cadence_type, interval_days, weekdays_json, energy, est_minutes, owner, next_due, rec_json, is_top3, is_active, chore_id),
+            (title, room, notes, cadence_type, interval_days, weekdays_json, energy, est_minutes, owner, next_due, rec_json, is_top3, is_essential, is_active, chore_id),
         )
         row = conn.execute("SELECT * FROM chores WHERE id = ?", (chore_id,)).fetchone()
         chore = enrich_chore(row, tz_name)

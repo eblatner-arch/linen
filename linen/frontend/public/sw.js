@@ -1,4 +1,4 @@
-const CACHE_NAME = 'linen-assets-v2';
+const CACHE_NAME = 'linen-assets-v3';
 
 self.addEventListener('install', () => {
   self.skipWaiting();
@@ -99,8 +99,8 @@ self.addEventListener('push', (event) => {
   event.waitUntil(
     self.registration.showNotification(payload.title || 'Linen', {
       body: payload.body || '',
-      icon: './icon-192.png?v=1',
-      badge: './icon-192.png?v=1',
+      icon: './icon-192.png?v=2',
+      badge: './icon-192.png?v=2',
       tag: payload.tag || 'linen',
       renotify: true,
       data: {

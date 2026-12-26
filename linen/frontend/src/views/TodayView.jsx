@@ -4,12 +4,22 @@ import {
   ChevronDown,
   ChevronRight,
   Compass,
+  Focus,
+  Heart,
   Plus,
   RefreshCw,
   RotateCcw,
   Star,
   Timer,
 } from 'lucide-react';
+
+function formatTotalTime(mins) {
+  if (!mins || mins <= 0) return '';
+  if (mins < 60) return `~${mins}m`;
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return m === 0 ? `~${h}h` : `~${h}h ${m}m`;
+}
 
 function greetingForHour(hour) {
   if (hour < 12) return 'Good morning';
@@ -78,6 +88,7 @@ function TaskRow({
               {task.energy === 'low' ? 'Low' : task.energy === 'medium' ? 'Steady' : 'Focus'}
             </span>
             {task.est_minutes ? <span className="chip num">{task.est_minutes}m</span> : null}
+            {task.is_essential ? <span className="chip sage">Essential</span> : null}
             {task.recurrence_label ? (
               <span className="chip" style={{ gap: 4 }}>
                 <RefreshCw size={10} />
@@ -190,6 +201,7 @@ function ChoreRow({
               {chore.energy === 'low' ? 'Low' : chore.energy === 'medium' ? 'Steady' : 'Focus'}
             </span>
             {chore.est_minutes ? <span className="chip num">{chore.est_minutes}m</span> : null}
+            {chore.is_essential ? <span className="chip sage">Essential</span> : null}
             {chore.owner !== 'primary' && (
               <span className={`chip ${ownerChipClass(chore.owner)}`}>
                 {ownerLabel(chore.owner, settings)}
@@ -241,7 +253,9 @@ export default function TodayView({
   onStartTimer,
   onStartChoreTimer,
   onOpenTimer,
+  onOpenOneThing,
   onOpenPickOne,
+  onSweepStale,
   onToggleRoutineStep,
   onResetRoutine,
   onCompleteChore,
@@ -256,6 +270,8 @@ export default function TodayView({
   const [anchorInput, setAnchorInput] = useState('');
   const [plateInput, setPlateInput] = useState('');
   const [plateFilter, setPlateFilter] = useState('all'); // 'all' | 'tasks' | 'chores'
+  const [essentialsOnly, setEssentialsOnly] = useState(false);
+  const [staleDismissed, setStaleDismissed] = useState(false);
   const [doneOpen, setDoneOpen] = useState(false);
   const [upcomingOpen, setUpcomingOpen] = useState(false);
 
@@ -279,6 +295,15 @@ export default function TodayView({
 
   const matchesOwner = (item) => ownerFilter === 'all' || item.owner === ownerFilter;
   const matchesEnergy = (item) => energyFilter === 'all' || item.energy === energyFilter;
+  const matchesEssentials = (item) => !essentialsOnly || item.is_essential || item.is_top3;
+
+  const staleTasks = useMemo(
+    () =>
+      (data.tasks || []).filter(
+        (t) => t.status === 'today' && t.due_date && t.due_date < todayStr && matchesOwner(t)
+      ),
+    [data.tasks, todayStr, ownerFilter]
+  );
 
   const todayTasks = useMemo(
     () =>
@@ -287,9 +312,10 @@ export default function TodayView({
           t.status === 'today' &&
           (!t.due_date || t.due_date <= todayStr) &&
           matchesOwner(t) &&
-          matchesEnergy(t)
+          matchesEnergy(t) &&
+          matchesEssentials(t)
       ),
-    [data.tasks, todayStr, ownerFilter, energyFilter]
+    [data.tasks, todayStr, ownerFilter, energyFilter, essentialsOnly]
   );
 
   const upcomingTasks = useMemo(
@@ -301,8 +327,15 @@ export default function TodayView({
   );
 
   const readyChores = useMemo(
-    () => (data.chores || []).filter((c) => c.freshness_state === 'ready' && matchesOwner(c) && matchesEnergy(c)),
-    [data.chores, ownerFilter, energyFilter]
+    () =>
+      (data.chores || []).filter(
+        (c) =>
+          c.freshness_state === 'ready' &&
+          matchesOwner(c) &&
+          matchesEnergy(c) &&
+          matchesEssentials(c)
+      ),
+    [data.chores, ownerFilter, energyFilter, essentialsOnly]
   );
 
   // Unified Today's Anchor (Top 3 tasks + pinned ready chores)
@@ -360,6 +393,18 @@ export default function TodayView({
     return t + c;
   }, [data.tasks, data.chores, todayStr, ownerFilter]);
   const totalForWhisper = doneCount + openCountAllEnergy;
+  const totalOpenMinutes = useMemo(() => {
+    const tMins = todayTasks.reduce((s, t) => s + (Number(t.est_minutes) || 0), 0);
+    const cMins = readyChores.reduce((s, c) => s + (Number(c.est_minutes) || 0), 0);
+    return tMins + cMins;
+  }, [todayTasks, readyChores]);
+  const totalTimeLabel = formatTotalTime(totalOpenMinutes);
+
+  const firstFocusTarget = useMemo(() => {
+    if (anchorItems.length > 0) return anchorItems[0];
+    if (plateItems.length > 0) return plateItems[0];
+    return null;
+  }, [anchorItems, plateItems]);
 
   const submitAnchor = (e) => {
     e.preventDefault();
@@ -398,9 +443,14 @@ export default function TodayView({
             {greetingForHour(hour)}, {data.current_user?.name || primaryName}.
           </h1>
           <p className="view-whisper">
-            {doneCount > 0 ? (
+            {essentialsOnly ? (
+              <>
+                <em>Essentials mode</em> — just what matters most today. That’s enough.
+              </>
+            ) : doneCount > 0 ? (
               <>
                 <em>{doneCount} of {totalForWhisper}</em> tucked away so far
+                {totalTimeLabel ? ` · ${totalTimeLabel} left` : ''}
                 {data.summary?.focus_minutes_today > 0
                   ? ` · ${data.summary.focus_minutes_today}m focused`
                   : ''}
@@ -408,7 +458,8 @@ export default function TodayView({
               </>
             ) : openCountAllEnergy > 0 ? (
               <>
-                <em>{openCountAllEnergy}</em> gentle {openCountAllEnergy === 1 ? 'thing' : 'things'} on today’s plate — pick one anchor to begin.
+                <em>{openCountAllEnergy}</em> gentle {openCountAllEnergy === 1 ? 'thing' : 'things'} on today’s plate
+                {totalTimeLabel ? ` (${totalTimeLabel} total)` : ''} — pick one anchor to begin.
               </>
             ) : (
               <>Nothing pressing right now. Breathe easy.</>
@@ -435,6 +486,26 @@ export default function TodayView({
         </div>
       </div>
 
+      {/* Shame-Free Fresh Slate Banner */}
+      {staleTasks.length > 0 && !staleDismissed && (
+        <div className="fresh-slate-banner">
+          <div className="fresh-slate-text">
+            <strong>
+              {staleTasks.length} unfinished {staleTasks.length === 1 ? 'item' : 'items'}
+            </strong>{' '}
+            carried over from earlier — want a fresh slate?
+          </div>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button type="button" className="btn btn-sm btn-primary" onClick={onSweepStale}>
+              Sweep to Dump
+            </button>
+            <button type="button" className="btn btn-sm btn-soft" onClick={() => setStaleDismissed(true)}>
+              Keep here
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Energy Check-In Strip */}
       <div className="energy-bar">
         <div className="pill-rail" role="group" aria-label="Filter by energy">
@@ -454,16 +525,36 @@ export default function TodayView({
               {e.label}
             </button>
           ))}
+          <button
+            type="button"
+            className={`filter-pill ${essentialsOnly ? 'active sage' : ''}`}
+            onClick={() => setEssentialsOnly((v) => !v)}
+            title="Show only Essential & Anchor items"
+          >
+            <Heart size={12} fill={essentialsOnly ? 'currentColor' : 'none'} />
+            Essentials
+          </button>
         </div>
 
         <div className="bar-actions">
+          {firstFocusTarget && (
+            <button
+              type="button"
+              className="btn btn-soft btn-sm"
+              onClick={() => onOpenOneThing(firstFocusTarget)}
+              title="Focus on just one thing"
+            >
+              <Focus size={14} />
+              One Thing
+            </button>
+          )}
           <button type="button" className="btn btn-outline-fig btn-sm" onClick={onOpenPickOne}>
             <Compass size={14} />
             Pick one for me
           </button>
           <button type="button" className="btn btn-soft btn-sm" onClick={onOpenTimer}>
             <Timer size={14} />
-            Focus timer
+            Timer
           </button>
         </div>
       </div>

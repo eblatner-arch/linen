@@ -1,9 +1,10 @@
 import React from 'react';
-import { Bell, BellOff, Check, Pause, Play, Plus, RotateCcw } from 'lucide-react';
+import { Bell, BellOff, Check, Coffee, Pause, Play, Plus, RotateCcw } from 'lucide-react';
 import { SheetModal } from './SheetModal.jsx';
 
 const PRESETS = [
-  { minutes: 5, label: '5m · Just start' },
+  { minutes: 2, label: '2m · Just start' },
+  { minutes: 5, label: '5m' },
   { minutes: 15, label: '15m' },
   { minutes: 25, label: '25m' },
   { minutes: 45, label: '45m' },
@@ -25,6 +26,7 @@ export default function FocusTimerModal({
   onReset,
   onSelectPreset,
   onExtend5,
+  onStartBreather,
   onToggleSound,
   onMarkTargetDone,
 }) {
@@ -125,6 +127,12 @@ export default function FocusTimerModal({
           <button type="button" className="btn btn-soft" onClick={onExtend5}>
             <Plus size={14} /> 5m
           </button>
+
+          {finished && onStartBreather && (
+            <button type="button" className="btn btn-sage" onClick={onStartBreather}>
+              <Coffee size={14} /> 5m breather
+            </button>
+          )}
 
           <button
             type="button"

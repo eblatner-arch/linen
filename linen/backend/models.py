@@ -39,6 +39,7 @@ class TaskCreate(BaseModel):
     notes: str = ""
     status: TaskStatus = "today"
     is_top3: bool = False
+    is_essential: bool = False
     energy: EnergyLevel = "medium"
     est_minutes: int | None = Field(default=15, ge=1, le=480)
     owner: OwnerScope = "primary"
@@ -52,6 +53,7 @@ class TaskPatch(BaseModel):
     notes: str | None = None
     status: TaskStatus | None = None
     is_top3: bool | None = None
+    is_essential: bool | None = None
     energy: EnergyLevel | None = None
     est_minutes: int | None = Field(default=None, ge=1, le=480)
     owner: OwnerScope | None = None
@@ -103,6 +105,7 @@ class ChoreCreate(BaseModel):
     energy: EnergyLevel = "low"
     est_minutes: int | None = Field(default=10, ge=1, le=480)
     owner: OwnerScope = "shared"
+    is_essential: bool = False
 
 
 class ChorePatch(BaseModel):
@@ -118,6 +121,7 @@ class ChorePatch(BaseModel):
     est_minutes: int | None = Field(default=None, ge=1, le=480)
     owner: OwnerScope | None = None
     is_top3: bool | None = None
+    is_essential: bool | None = None
     is_active: bool | None = None
 
 
@@ -167,6 +171,7 @@ class ListItemCreate(BaseModel):
     title: str = Field(..., min_length=1, max_length=200)
     note: str = ""
     owner: OwnerScope = "shared"
+    is_essential: bool = False
 
 
 class ListItemPatch(BaseModel):

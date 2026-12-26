@@ -18,31 +18,33 @@ import DumpView from './views/DumpView.jsx';
 import ListsView from './views/ListsView.jsx';
 import SettingsView from './views/SettingsView.jsx';
 import FocusTimerModal, { formatClock } from './components/FocusTimerModal.jsx';
+import OneThingOverlay from './components/OneThingOverlay.jsx';
 import PickOneModal from './components/PickOneModal.jsx';
 import TaskInspector from './components/TaskInspector.jsx';
 import ChoreModal from './components/ChoreModal.jsx';
 
 function LinenMark() {
   return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <path d="M12 19V7" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path d="M12 19V8" stroke="#3A6351" strokeWidth="1.9" strokeLinecap="round" />
       <path
-        d="M12 14.5C9 14.2 7 12.3 6.9 9.3C9.9 9.4 11.9 11.4 12 14.5Z"
-        stroke="currentColor"
+        d="M12 14.8C9 14.5 7 12.6 6.9 9.5C9.9 9.6 11.9 11.6 12 14.8Z"
+        stroke="#3A6351"
         strokeWidth="1.6"
         strokeLinejoin="round"
-        fill="currentColor"
-        fillOpacity="0.18"
+        fill="#3A6351"
+        fillOpacity="0.14"
       />
       <path
-        d="M12 12C14.9 11.8 16.9 9.9 17 7C14.1 7.1 12.1 9 12 12Z"
-        stroke="currentColor"
+        d="M12 12.2C14.9 12 16.9 10.1 17 7.1C14.1 7.2 12.1 9.1 12 12.2Z"
+        stroke="#3A6351"
         strokeWidth="1.6"
         strokeLinejoin="round"
-        fill="currentColor"
-        fillOpacity="0.28"
+        fill="#3A6351"
+        fillOpacity="0.24"
       />
-      <path d="M8.5 19H15.5" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+      <path d="M8.6 19H15.4" stroke="#3A6351" strokeOpacity="0.82" strokeWidth="1.7" strokeLinecap="round" />
+      <circle cx="12" cy="5.7" r="1.25" fill="#9E5168" />
     </svg>
   );
 }
@@ -103,6 +105,7 @@ export default function App() {
   const [inspector, setInspector] = useState({ open: false, mode: 'create', task: null, defaultStatus: 'today' });
   const [choreModal, setChoreModal] = useState({ open: false, chore: null });
   const [timerOpen, setTimerOpen] = useState(false);
+  const [oneThing, setOneThing] = useState({ open: false, kind: null, id: null });
   const [pickOne, setPickOne] = useState({ open: false, loading: false, item: null, excluded: [] });
   const [toasts, setToasts] = useState([]);
 
@@ -311,6 +314,60 @@ export default function App() {
     } catch (err) {
       pushToast(err.message);
     }
+  };
+
+  const handleAutoBreakdown = async (taskId) => {
+    try {
+      const res = await api.autoBreakdown(taskId);
+      await refresh();
+      pushToast(res.added > 0 ? `Added ${res.added} tiny steps` : 'Steps already added');
+    } catch (err) {
+      pushToast(err.message);
+    }
+  };
+
+  const handleSweepStale = async () => {
+    try {
+      const res = await api.sweepStaleTasks();
+      await refresh();
+      pushToast(`Swept ${res.swept} ${res.swept === 1 ? 'item' : 'items'} to Brain Dump — fresh slate`);
+    } catch (err) {
+      pushToast(err.message);
+    }
+  };
+
+  const handleStartBreather = () => {
+    setTimer((prev) => ({
+      ...prev,
+      durationMinutes: 5,
+      totalSeconds: 300,
+      remainingSeconds: 300,
+      running: true,
+      hasStarted: true,
+      label: 'Transition breather',
+      target: null,
+      sessionId: null,
+    }));
+    pushToast('5-minute breather started');
+  };
+
+  const openOneThingOverlay = (targetObj) => {
+    if (!targetObj) return;
+    const kind = targetObj.kind === 'chore' ? 'chore' : 'task';
+    const item = targetObj.item || targetObj;
+    const mins = item?.est_minutes ? Math.min(Math.max(2, item.est_minutes), 25) : 5;
+    setOneThing({ open: true, kind, id: item.id });
+    setTimer((prev) => ({
+      ...prev,
+      durationMinutes: mins,
+      totalSeconds: mins * 60,
+      remainingSeconds: mins * 60,
+      running: false,
+      hasStarted: false,
+      label: item.title,
+      target: { kind, id: item.id, title: item.title },
+      sessionId: null,
+    }));
   };
 
   const handleBatchDump = async (payload) => {
@@ -702,6 +759,17 @@ export default function App() {
     ? data.tasks.find((t) => t.id === inspector.task.id) || inspector.task
     : null;
 
+  // Sync live target inside One Thing curtain overlay
+  const oneThingTarget = oneThing.open
+    ? {
+        kind: oneThing.kind,
+        item:
+          oneThing.kind === 'chore'
+            ? data.chores.find((c) => c.id === oneThing.id) || null
+            : data.tasks.find((t) => t.id === oneThing.id) || null,
+      }
+    : null;
+
   const isDarkActive =
     themeMode === 'dark' ||
     (themeMode === 'auto' &&
@@ -817,7 +885,9 @@ export default function App() {
             onStartTimer={(t) => startTimerForTarget({ ...t, kind: 'task' }, true)}
             onStartChoreTimer={(c) => startTimerForTarget({ ...c, kind: 'chore' }, true)}
             onOpenTimer={() => setTimerOpen(true)}
+            onOpenOneThing={openOneThingOverlay}
             onOpenPickOne={() => fetchPickOne([])}
+            onSweepStale={handleSweepStale}
             onToggleRoutineStep={handleToggleRoutineStep}
             onResetRoutine={handleResetRoutine}
             onCompleteChore={handleCompleteChore}
@@ -852,6 +922,7 @@ export default function App() {
             onUpdateTask={handleUpdateTask}
             onDeleteTask={handleDeleteTask}
             onAddSubtask={handleAddSubtask}
+            onAutoBreakdown={handleAutoBreakdown}
             onPromoteChore={handlePromoteChore}
             onMoveToList={handleMoveToList}
             onInspectTask={(task) => setInspector({ open: true, mode: 'edit', task, defaultStatus: 'inbox' })}
@@ -947,6 +1018,7 @@ export default function App() {
         onAddSubtask={handleAddSubtask}
         onToggleSubtask={handleToggleSubtask}
         onDeleteSubtask={handleDeleteSubtask}
+        onAutoBreakdown={handleAutoBreakdown}
         onStartTimer={(t) => startTimerForTarget({ ...t, kind: 'task' }, true)}
         onSendNudge={handleSendNudge}
       />
@@ -995,8 +1067,47 @@ export default function App() {
             remainingSeconds: p.remainingSeconds + 300,
           }))
         }
+        onStartBreather={handleStartBreather}
         onToggleSound={() => setTimer((p) => ({ ...p, soundEnabled: !p.soundEnabled }))}
         onMarkTargetDone={handleMarkTimerTargetDone}
+      />
+
+      <OneThingOverlay
+        open={oneThing.open}
+        target={oneThingTarget}
+        timer={timer}
+        onClose={() => setOneThing({ open: false, kind: null, id: null })}
+        onStart={handleTimerStart}
+        onToggleRun={() => setTimer((p) => ({ ...p, running: !p.running }))}
+        onSelectPreset={(mins) =>
+          setTimer((p) => ({
+            ...p,
+            durationMinutes: mins,
+            totalSeconds: mins * 60,
+            remainingSeconds: mins * 60,
+            running: false,
+            hasStarted: false,
+          }))
+        }
+        onExtend5={() =>
+          setTimer((p) => ({
+            ...p,
+            totalSeconds: p.totalSeconds + 300,
+            remainingSeconds: p.remainingSeconds + 300,
+          }))
+        }
+        onStartBreather={handleStartBreather}
+        onToggleSubtask={handleToggleSubtask}
+        onAutoBreakdown={handleAutoBreakdown}
+        onMarkDone={async (kind, item) => {
+          setOneThing({ open: false, kind: null, id: null });
+          setTimer((p) => ({ ...p, running: false }));
+          if (kind === 'chore') {
+            await handleCompleteChore(item);
+          } else {
+            await handleToggleTaskDone(item);
+          }
+        }}
       />
 
       <PickOneModal
@@ -1008,6 +1119,10 @@ export default function App() {
         onStartTimer={(item) => {
           setPickOne((p) => ({ ...p, open: false }));
           startTimerForTarget(item, true);
+        }}
+        onFocusOneThing={(item) => {
+          setPickOne((p) => ({ ...p, open: false }));
+          openOneThingOverlay({ kind: item.kind, item });
         }}
         onMarkDone={async (item) => {
           setPickOne((p) => ({ ...p, open: false }));

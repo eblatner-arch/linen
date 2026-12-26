@@ -726,4 +726,65 @@ def test_robust_recurrence_engine_and_repeating_tasks_and_chores(client, tmp_pat
     conn2 = sqlite3.connect(str(legacy_db))
     assert "recurrence_json" in {r[1] for r in conn2.execute("PRAGMA table_info(tasks)").fetchall()}
     assert "recurrence_json" in {r[1] for r in conn2.execute("PRAGMA table_info(chores)").fetchall()}
+    assert "is_essential" in {r[1] for r in conn2.execute("PRAGMA table_info(tasks)").fetchall()}
+    assert "is_essential" in {r[1] for r in conn2.execute("PRAGMA table_info(chores)").fetchall()}
     conn2.close()
+
+
+def test_essentials_auto_breakdown_and_fresh_slate_sweep(client):
+    from datetime import timedelta
+    from linen.backend.services import local_today
+
+    today = local_today("America/New_York")
+    yesterday = (today - timedelta(days=1)).isoformat()
+    tomorrow = (today + timedelta(days=1)).isoformat()
+
+    # 1. Essentials flag on tasks & chores + repeating propagation
+    t = client.post(
+        "/api/tasks",
+        json={
+            "title": "Take evening meds",
+            "status": "today",
+            "is_essential": True,
+            "recurrence": {"mode": "after_completion", "interval": 1, "unit": "days"},
+        },
+    ).json()
+    assert t["is_essential"] is True
+    done_t = client.patch(f"/api/tasks/{t['id']}", json={"status": "done"}).json()
+    spawned = next(x for x in client.get("/api/tasks").json() if x["id"] == done_t["next_task_id"])
+    assert spawned["is_essential"] is True
+
+    ch = client.post(
+        "/api/chores",
+        json={"title": "Feed cat", "room": "Kitchen", "is_essential": True},
+    ).json()
+    assert ch["is_essential"] is True
+
+    # 2. Auto-breakdown domain templates + duplicate avoidance
+    t_kitchen = client.post("/api/tasks", json={"title": "Clean kitchen counters", "status": "today"}).json()
+    b1 = client.post(f"/api/tasks/{t_kitchen['id']}/auto-breakdown").json()
+    assert b1["added"] >= 3
+    assert len(b1["task"]["subtasks"]) >= 3
+
+    # Second call skips duplicates
+    b2 = client.post(f"/api/tasks/{t_kitchen['id']}/auto-breakdown").json()
+    assert b2["added"] == 0
+
+    t_call = client.post("/api/tasks", json={"title": "Call dentist office", "status": "inbox"}).json()
+    b_call = client.post(f"/api/tasks/{t_call['id']}/auto-breakdown").json()
+    assert any("open the app" in s["title"].lower() for s in b_call["task"]["subtasks"])
+
+    # 3. Fresh Slate sweep moves ONLY stale (< today) items to inbox, leaving today & future untouched
+    stale = client.post("/api/tasks", json={"title": "Old leftover task", "status": "today", "due_date": yesterday, "is_top3": True}).json()
+    future = client.post("/api/tasks", json={"title": "Upcoming task", "status": "today", "due_date": tomorrow}).json()
+
+    swept = client.post("/api/tasks/sweep-stale").json()
+    assert stale["id"] in swept["ids"]
+    assert future["id"] not in swept["ids"]
+
+    by_id = {x["id"]: x for x in client.get("/api/tasks").json()}
+    assert by_id[stale["id"]]["status"] == "inbox"
+    assert by_id[stale["id"]]["is_top3"] is False
+    assert by_id[stale["id"]]["due_date"] is None
+    assert by_id[future["id"]]["status"] == "today"
+    assert by_id[future["id"]]["due_date"] == tomorrow

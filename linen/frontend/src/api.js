@@ -122,6 +122,10 @@ export const api = {
     request(`/tasks/${id}`, { method: 'DELETE' }),
   pushTomorrow: (id) =>
     request(`/tasks/${id}/push-tomorrow`, { method: 'POST' }),
+  autoBreakdown: (id) =>
+    request(`/tasks/${id}/auto-breakdown`, { method: 'POST' }),
+  sweepStaleTasks: () =>
+    request('/tasks/sweep-stale', { method: 'POST' }),
   promoteChore: (id, payload) =>
     request(`/tasks/${id}/promote-chore`, { method: 'POST', body: JSON.stringify(payload) }),
   moveToList: (id, payload) =>

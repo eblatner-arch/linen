@@ -1,12 +1,16 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
-  <rect width="512" height="512" rx="112" fill="#5E3040"/>
-  <rect x="44" y="44" width="424" height="424" rx="80" fill="none" stroke="#FAF7F2" stroke-opacity="0.16" stroke-width="4"/>
-  <!-- Minimal botanical linen-weave arc & stem -->
-  <g fill="none" stroke="#FAF7F2" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M256 368 V166" stroke-width="22"/>
-    <path d="M256 292 C202 288 164 252 162 198 C216 200 254 236 256 292 Z" stroke-width="18" fill="#FAF7F2" fill-opacity="0.10"/>
-    <path d="M256 246 C308 242 346 208 348 156 C296 158 258 192 256 246 Z" stroke-width="18" fill="#FAF7F2" fill-opacity="0.18"/>
-    <path d="M188 368 H324" stroke-width="18"/>
-    <circle cx="256" cy="144" r="14" fill="#FAF7F2" stroke="none"/>
+  <defs>
+    <linearGradient id="linen-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FCF9F3"/>
+      <stop offset="100%" stop-color="#EFE7D9"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#linen-bg)"/>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M256 368 V174" stroke="#3A6351" stroke-width="20"/>
+    <path d="M256 298 C202 293 162 256 160 200 C216 202 254 238 256 298 Z" stroke="#3A6351" stroke-width="18" fill="#3A6351" fill-opacity="0.13"/>
+    <path d="M256 248 C310 243 350 207 352 152 C296 154 258 190 256 248 Z" stroke="#3A6351" stroke-width="18" fill="#3A6351" fill-opacity="0.23"/>
+    <path d="M192 368 H320" stroke="#3A6351" stroke-opacity="0.82" stroke-width="18"/>
+    <circle cx="256" cy="144" r="15" fill="#9E5168"/>
   </g>
 </svg>

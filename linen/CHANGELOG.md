@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.5.0
+- **Redesigned app icon (`?v=2`):** Removed the rough inner edge border and switched to a crisp, sunlit warm linen ivory canvas with the botanical sage plant and a delicate fig-rose crown bud. Harmonized the in-app header brand mark to match.
+- **All 6 ADHD & Executive Function upgrades:**
+  1. **"One Thing" Curtain Mode:** Serene full-screen single-task spotlight hiding all other lists, showing only the next physical micro-step plus the embedded shrinking visual arc timer.
+  2. **1-Tap "Break It Down" Micro-Step Templates:** Zero-cost instant task breakdown (`POST /api/tasks/{id}/auto-breakdown`) turning vague tasks (kitchen, laundry, cleaning, pets, phone/admin, errands, or any task) into tiny physical first steps.
+  3. **Shame-Free "Fresh Slate" Re-Entry:** Detects unfinished tasks carried over from earlier days and offers a calm 1-tap **Sweep to Dump** (`POST /api/tasks/sweep-stale`).
+  4. **Essentials / Low-Spoon Mode:** Mark any task or chore as **Essential** (`is_essential` with safe SQLite migration). One-tap **`Essentials`** pill shrinks Today down to only essentials and pinned anchors.
+  5. **Hands-Free Voice Capture:** 1-tap Web Speech mic button inside Brain Dump and Task creation (auto-hidden when unsupported).
+  6. **Time Reality Check + `2m · Just start` + 5m Transition Breather:** Displays calm total estimated time on Today, adds a 2-minute launch timer preset, and offers a gentle 5-minute transition pause when a timer finishes.
+
 ## 1.4.0
 - Added a robust **shared recurrence engine** for both **Chores** and **Tasks**:
   - **Resets when done** (every N days / weeks / months / years)

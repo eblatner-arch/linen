@@ -1,5 +1,5 @@
 import React from 'react';
-import { Check, RefreshCw, Timer } from 'lucide-react';
+import { Check, Focus, RefreshCw, Timer } from 'lucide-react';
 import { SheetModal } from './SheetModal.jsx';
 
 const ENERGY_LABEL = {
@@ -15,6 +15,7 @@ export default function PickOneModal({
   onClose,
   onTryAnother,
   onStartTimer,
+  onFocusOneThing,
   onMarkDone,
 }) {
   return (
@@ -52,19 +53,20 @@ export default function PickOneModal({
               type="button"
               className="btn btn-primary"
               style={{ padding: '12px 18px', fontSize: 15 }}
-              onClick={() => onStartTimer(item)}
+              onClick={() => onFocusOneThing ? onFocusOneThing(item) : onStartTimer(item)}
             >
-              <Timer size={16} />
-              Start {Math.min(item.est_minutes || 15, 25)}m timer
+              <Focus size={16} />
+              Focus on just this
             </button>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-              <button type="button" className="btn btn-sage" onClick={() => onMarkDone(item)}>
-                <Check size={15} />
-                Done!
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8 }}>
+              <button type="button" className="btn btn-soft btn-sm" onClick={() => onStartTimer(item)}>
+                <Timer size={14} /> Timer
               </button>
-              <button type="button" className="btn btn-soft" onClick={onTryAnother}>
-                <RefreshCw size={14} />
-                Try another
+              <button type="button" className="btn btn-sage btn-sm" onClick={() => onMarkDone(item)}>
+                <Check size={14} /> Done!
+              </button>
+              <button type="button" className="btn btn-soft btn-sm" onClick={onTryAnother}>
+                <RefreshCw size={13} /> Another
               </button>
             </div>
           </div>

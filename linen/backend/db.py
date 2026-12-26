@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     notes TEXT DEFAULT '',
     status TEXT NOT NULL DEFAULT 'today' CHECK(status IN ('today','inbox','someday','done')),
     is_top3 INTEGER NOT NULL DEFAULT 0,
+    is_essential INTEGER NOT NULL DEFAULT 0,
     energy TEXT NOT NULL DEFAULT 'medium' CHECK(energy IN ('low','medium','high')),
     est_minutes INTEGER DEFAULT 15,
     owner TEXT NOT NULL DEFAULT 'primary' CHECK(owner IN ('primary','partner','shared')),
@@ -60,6 +61,7 @@ CREATE TABLE IF NOT EXISTS chores (
     next_due_date TEXT,
     recurrence_json TEXT,
     is_top3 INTEGER NOT NULL DEFAULT 0,
+    is_essential INTEGER NOT NULL DEFAULT 0,
     is_active INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL,
     is_sample INTEGER NOT NULL DEFAULT 0
@@ -185,6 +187,8 @@ def init_db() -> None:
         }
         if "recurrence_json" not in task_cols:
             conn.execute("ALTER TABLE tasks ADD COLUMN recurrence_json TEXT")
+        if "is_essential" not in task_cols:
+            conn.execute("ALTER TABLE tasks ADD COLUMN is_essential INTEGER NOT NULL DEFAULT 0")
 
         chore_cols = {
             row["name"] for row in conn.execute("PRAGMA table_info(chores)").fetchall()
@@ -193,6 +197,8 @@ def init_db() -> None:
             conn.execute("ALTER TABLE chores ADD COLUMN is_top3 INTEGER NOT NULL DEFAULT 0")
         if "recurrence_json" not in chore_cols:
             conn.execute("ALTER TABLE chores ADD COLUMN recurrence_json TEXT")
+        if "is_essential" not in chore_cols:
+            conn.execute("ALTER TABLE chores ADD COLUMN is_essential INTEGER NOT NULL DEFAULT 0")
 
         runtime = get_runtime_options()
         defaults = {
