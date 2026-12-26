@@ -157,6 +157,17 @@ export default function TaskInspector({
         open={open}
         onClose={onClose}
         title={isCreate ? 'Add to Linen' : 'Edit task'}
+        primaryLabel={
+          isCreate
+            ? createKind === 'chore'
+              ? 'Add Chore'
+              : createKind === 'list'
+                ? 'Add'
+                : 'Add Task'
+            : 'Save'
+        }
+        onPrimary={handleSave}
+        primaryDisabled={!title.trim() || (isCreate && createKind === 'list' && !listId)}
         footer={
           <>
             {!isCreate && (
@@ -630,6 +641,16 @@ export default function TaskInspector({
                 </div>
               </div>
             )}
+            <div className="mobile-only" style={{ width: '100%', marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--hairline)' }}>
+              <button
+                type="button"
+                className="btn btn-danger-soft"
+                style={{ width: '100%', justifyContent: 'center' }}
+                onClick={() => setConfirmDelete(true)}
+              >
+                <Trash2 size={14} /> Delete task
+              </button>
+            </div>
           </>
         )}
       </SheetModal>

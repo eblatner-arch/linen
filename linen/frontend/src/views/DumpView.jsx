@@ -675,6 +675,9 @@ export default function DumpView({
         onClose={() => setReview(null)}
         title="Review sorted items"
         maxWidth={540}
+        primaryLabel={`Save (${selectedReviewCount})`}
+        onPrimary={handleCommitReview}
+        primaryDisabled={selectedReviewCount === 0}
         footer={
           <>
             <button type="button" className="btn btn-soft" onClick={() => setReview(null)}>

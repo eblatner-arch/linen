@@ -94,6 +94,9 @@ export default function ChoreModal({
         open={open}
         onClose={onClose}
         title={isEdit ? 'Edit chore' : 'New home chore'}
+        primaryLabel={isEdit ? 'Save' : 'Add Chore'}
+        onPrimary={handleSave}
+        primaryDisabled={!title.trim()}
         footer={
           <>
             {isEdit && (
@@ -281,6 +284,18 @@ export default function ChoreModal({
                   </div>
                 </div>
               )}
+            </div>
+          )}
+          {isEdit && (
+            <div className="mobile-only" style={{ width: '100%', marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--hairline)' }}>
+              <button
+                type="button"
+                className="btn btn-danger-soft"
+                style={{ width: '100%', justifyContent: 'center' }}
+                onClick={() => setConfirmDelete(true)}
+              >
+                <Trash2 size={14} /> Delete chore
+              </button>
             </div>
           )}
         </form>

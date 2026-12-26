@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.7.3
+- **Native iOS form sheets:** Switched all mobile form modals (**Add to Linen**, **Edit task**, **Chore**, **New list**, **New routine**, and **Smart Sort Review**) to full-height iOS sheets with **`Cancel` · Title · Primary Action** in the top header bar — completely removing the bottom footer that was colliding with the iOS 26 Liquid Glass `AutoFill Contact` keyboard accessory bar.
+- Added dynamic keyboard-height bottom scroll padding inside `.modal-body` so even the lowest fields scroll smoothly above the keyboard.
+
 ## 1.7.2
 - **Polished mobile Add to Linen modal:** No longer auto-opens the iOS keyboard on touch devices when tapping `+`; moved **Notes** below the core fields (`Place` / `Who` / `Due date` / `Energy` / `Repeat`); fixed the double pink focus outline on inputs; kept the backdrop full-screen so the underlying page never peeks through above the keyboard.
 - **Code-review hardening:**

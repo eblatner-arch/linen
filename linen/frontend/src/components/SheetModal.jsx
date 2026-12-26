@@ -1,8 +1,21 @@
 import React, { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 
-export function SheetModal({ open, onClose, title, children, footer, maxWidth }) {
-  const [vp, setVp] = useState(null); // { height, offsetTop, keyboardOpen }
+export function SheetModal({
+  open,
+  onClose,
+  title,
+  children,
+  footer,
+  maxWidth,
+  primaryLabel,
+  onPrimary,
+  primaryDisabled = false,
+  fullHeightMobile = false,
+}) {
+  const [vp, setVp] = useState(null); // { height, keyboardHeight, keyboardOpen }
+  const hasTopActions = Boolean(primaryLabel && onPrimary);
+  const useFullHeight = fullHeightMobile || hasTopActions;
 
   useEffect(() => {
     if (!open) {
@@ -45,19 +58,28 @@ export function SheetModal({ open, onClose, title, children, footer, maxWidth })
 
   if (!open) return null;
 
+  const kbHeight = vp?.keyboardOpen ? vp.keyboardHeight : 0;
   const sheetStyle = {
     ...(maxWidth ? { maxWidth } : {}),
-    ...(vp?.keyboardOpen ? { maxHeight: `${Math.max(220, vp.height - 16)}px` } : {}),
+    ...(useFullHeight
+      ? { '--kb-height': `${kbHeight}px` }
+      : vp?.keyboardOpen
+        ? { maxHeight: `${Math.max(220, vp.height - 68)}px` }
+        : {}),
   };
 
   return (
     <div
       className={`modal-backdrop${vp?.keyboardOpen ? ' keyboard-open' : ''}`}
-      style={vp?.keyboardOpen ? { paddingBottom: `${vp.keyboardHeight}px` } : undefined}
+      style={
+        !useFullHeight && vp?.keyboardOpen
+          ? { paddingBottom: `${vp.keyboardHeight + 54}px` }
+          : undefined
+      }
       onMouseDown={(e) => e.target === e.currentTarget && onClose?.()}
     >
       <div
-        className="modal-sheet"
+        className={`modal-sheet${hasTopActions ? ' has-mobile-top-actions' : ''}`}
         style={Object.keys(sheetStyle).length ? sheetStyle : undefined}
         role="dialog"
         aria-modal="true"
@@ -65,10 +87,32 @@ export function SheetModal({ open, onClose, title, children, footer, maxWidth })
       >
         <div className="sheet-grab" aria-hidden="true" />
         <div className="modal-head">
-          <h2 className="modal-title">{title}</h2>
-          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">
-            <X size={18} />
-          </button>
+          {hasTopActions ? (
+            <>
+              <button type="button" className="modal-head-cancel" onClick={onClose}>
+                Cancel
+              </button>
+              <h2 className="modal-title">{title}</h2>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm modal-head-primary"
+                disabled={primaryDisabled}
+                onClick={onPrimary}
+              >
+                {primaryLabel}
+              </button>
+              <button type="button" className="icon-btn modal-head-close" onClick={onClose} aria-label="Close">
+                <X size={18} />
+              </button>
+            </>
+          ) : (
+            <>
+              <h2 className="modal-title">{title}</h2>
+              <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">
+                <X size={18} />
+              </button>
+            </>
+          )}
         </div>
         <div className="modal-body">{children}</div>
         {footer ? <div className="modal-foot">{footer}</div> : null}

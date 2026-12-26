@@ -230,6 +230,9 @@ export default function ListsView({
         onClose={() => setNewListOpen(false)}
         title="New list"
         maxWidth={400}
+        primaryLabel="Create"
+        onPrimary={handleCreateList}
+        primaryDisabled={!newListName.trim()}
         footer={
           <>
             <button type="button" className="btn btn-soft" onClick={() => setNewListOpen(false)}>

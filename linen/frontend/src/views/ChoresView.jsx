@@ -298,6 +298,9 @@ export default function ChoresView({
         open={newRoutineOpen}
         onClose={() => setNewRoutineOpen(false)}
         title="New routine"
+        primaryLabel="Create"
+        onPrimary={handleSaveRoutine}
+        primaryDisabled={!routineName.trim()}
         footer={
           <>
             <button type="button" className="btn btn-soft" onClick={() => setNewRoutineOpen(false)}>
