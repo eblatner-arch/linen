@@ -57,6 +57,7 @@ CREATE TABLE IF NOT EXISTS chores (
     last_completed_at TEXT,
     last_completed_by TEXT,
     next_due_date TEXT,
+    is_top3 INTEGER NOT NULL DEFAULT 0,
     is_active INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL,
     is_sample INTEGER NOT NULL DEFAULT 0
@@ -175,6 +176,13 @@ def init_db() -> None:
     """Create schema, sync defaults from runtime options if absent, and seed starter items once."""
     with get_conn() as conn:
         conn.executescript(SCHEMA_SQL)
+
+        # Forward-compatible migration for existing SQLite databases
+        chore_cols = {
+            row["name"] for row in conn.execute("PRAGMA table_info(chores)").fetchall()
+        }
+        if "is_top3" not in chore_cols:
+            conn.execute("ALTER TABLE chores ADD COLUMN is_top3 INTEGER NOT NULL DEFAULT 0")
 
         runtime = get_runtime_options()
         defaults = {

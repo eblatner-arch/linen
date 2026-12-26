@@ -426,6 +426,31 @@ export default function App() {
     }
   };
 
+  const handleToggleChoreTop3 = async (chore) => {
+    const nextPin = !chore.is_top3;
+    setData((prev) => ({
+      ...prev,
+      chores: prev.chores.map((c) => (c.id === chore.id ? { ...c, is_top3: nextPin } : c)),
+    }));
+    try {
+      await api.updateChore(chore.id, { is_top3: nextPin });
+      await refresh();
+    } catch (err) {
+      pushToast(err.message);
+      refresh();
+    }
+  };
+
+  const handleUndoChore = async (chore) => {
+    try {
+      await api.undoChore(chore.id);
+      await refresh();
+      pushToast(`${chore.title} — back on today's plate`);
+    } catch (err) {
+      pushToast(err.message);
+    }
+  };
+
   const handleDeleteChore = async (id) => {
     try {
       await api.deleteChore(id);
@@ -790,11 +815,15 @@ export default function App() {
             onInspectTask={(task) => setInspector({ open: true, mode: 'edit', task, defaultStatus: 'today' })}
             onToggleSubtask={handleToggleSubtask}
             onStartTimer={(t) => startTimerForTarget({ ...t, kind: 'task' }, true)}
+            onStartChoreTimer={(c) => startTimerForTarget({ ...c, kind: 'chore' }, true)}
             onOpenTimer={() => setTimerOpen(true)}
             onOpenPickOne={() => fetchPickOne([])}
             onToggleRoutineStep={handleToggleRoutineStep}
             onResetRoutine={handleResetRoutine}
             onCompleteChore={handleCompleteChore}
+            onUndoChore={handleUndoChore}
+            onToggleChoreTop3={handleToggleChoreTop3}
+            onEditChore={(chore) => setChoreModal({ open: true, chore })}
             onNavigate={setTab}
           />
         )}

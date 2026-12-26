@@ -104,7 +104,7 @@ async def lifespan(_app: FastAPI):
             pass
 
 
-app = FastAPI(title="Linen — Daily Rhythm & Home", version="1.3.0", lifespan=lifespan)
+app = FastAPI(title="Linen — Daily Rhythm & Home", version="1.3.1", lifespan=lifespan)
 
 
 def _current_user(request: Request, settings: dict[str, str]) -> dict[str, Any]:
@@ -569,6 +569,7 @@ async def update_chore(chore_id: int, body: ChorePatch, request: Request) -> dic
         energy = data.get("energy", existing["energy"])
         est_minutes = data.get("est_minutes", existing["est_minutes"])
         owner = data.get("owner", existing["owner"])
+        is_top3 = int(bool(data["is_top3"])) if "is_top3" in data else int(existing["is_top3"])
         is_active = int(bool(data["is_active"])) if "is_active" in data else int(existing["is_active"])
 
         # Recalculate next_due_date if cadence changed
@@ -588,9 +589,9 @@ async def update_chore(chore_id: int, body: ChorePatch, request: Request) -> dic
         conn.execute(
             """UPDATE chores
                SET title=?, room=?, notes=?, cadence_type=?, interval_days=?, weekdays_json=?,
-                   energy=?, est_minutes=?, owner=?, next_due_date=?, is_active=?
+                   energy=?, est_minutes=?, owner=?, next_due_date=?, is_top3=?, is_active=?
                WHERE id=?""",
-            (title, room, notes, cadence_type, interval_days, weekdays_json, energy, est_minutes, owner, next_due, is_active, chore_id),
+            (title, room, notes, cadence_type, interval_days, weekdays_json, energy, est_minutes, owner, next_due, is_top3, is_active, chore_id),
         )
         row = conn.execute("SELECT * FROM chores WHERE id = ?", (chore_id,)).fetchone()
         chore = enrich_chore(row, tz_name)
@@ -652,7 +653,7 @@ async def complete_chore(chore_id: int, body: ChoreCompleteRequest | None = None
         )
         conn.execute(
             """UPDATE chores
-               SET last_completed_at=?, last_completed_by=?, next_due_date=?
+               SET last_completed_at=?, last_completed_by=?, next_due_date=?, is_top3=0
                WHERE id=?""",
             (now_iso, req.completed_by, next_due.isoformat(), chore_id),
         )

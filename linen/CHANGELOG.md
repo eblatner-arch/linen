@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.1
+- **Unified Today view:** Ready chores now live directly inside **On Today's Plate** alongside tasks (with a quick `All | Tasks | Chores` filter, Focus Timer, and tactile check-off), replacing the duplicate "Around the House" box.
+- Added **Top 3 Anchor pinning** for ready chores (`chores.is_top3` with automatic SQLite migration, auto-cleared on completion).
+- Accurate greeting whispers & **Done today** tray now include both tasks and chores completed today.
+- Centered single-column Today layout when no routines are configured.
+
 ## 1.3.0
 - Added in-app **login email fields** directly beneath each household member's name in Settings (zero HAOS config edits required) to map Cloudflare Access Google SSO logins (`Cf-Access-Authenticated-User-Email`).
 - Auto-detects who is holding the phone: personalizes the Today greeting, auto-selects the right person when enabling Direct PWA Notifications, offers 1-tap **"Use for `<name>`"** linking for unrecognized logins, and defaults manual nudges to the *other* person.

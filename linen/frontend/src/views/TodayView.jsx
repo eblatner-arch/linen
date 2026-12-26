@@ -5,6 +5,7 @@ import {
   ChevronRight,
   Compass,
   Plus,
+  RefreshCw,
   RotateCcw,
   Star,
   Timer,
@@ -148,6 +149,78 @@ function TaskRow({
   );
 }
 
+function ChoreRow({
+  chore,
+  settings,
+  isDoneToday = false,
+  onComplete,
+  onUndo,
+  onToggleTop3,
+  onEdit,
+  onStartTimer,
+}) {
+  return (
+    <div className="task-row" style={isDoneToday ? { opacity: 0.72 } : undefined}>
+      <div className="task-row-main">
+        <button
+          type="button"
+          className={`check-circle ${isDoneToday ? 'checked' : ''}`}
+          onClick={() => (isDoneToday ? onUndo(chore) : onComplete(chore))}
+          aria-label={isDoneToday ? 'Undo chore completion' : 'Mark chore done'}
+          style={{ marginTop: 1 }}
+        >
+          {isDoneToday ? <Check size={13} strokeWidth={2.8} /> : null}
+        </button>
+
+        <div className="task-content" onClick={() => onEdit(chore)}>
+          <div className={`task-title ${isDoneToday ? 'done' : ''}`}>{chore.title}</div>
+          <div className="task-chips">
+            <span className={`chip ${isDoneToday ? 'sage' : 'clay'}`} style={{ gap: 4 }}>
+              <RefreshCw size={10} />
+              {chore.room}
+            </span>
+            <span className="chip" style={{ gap: 5 }}>
+              <span className={`energy-dot ${chore.energy}`} />
+              {chore.energy === 'low' ? 'Low' : chore.energy === 'medium' ? 'Steady' : 'Focus'}
+            </span>
+            {chore.est_minutes ? <span className="chip num">{chore.est_minutes}m</span> : null}
+            {chore.owner !== 'primary' && (
+              <span className={`chip ${ownerChipClass(chore.owner)}`}>
+                {ownerLabel(chore.owner, settings)}
+              </span>
+            )}
+          </div>
+        </div>
+
+        {!isDoneToday && (
+          <div className="task-row-actions">
+            <button
+              type="button"
+              className="icon-btn"
+              style={{ width: 30, height: 30 }}
+              onClick={() => onStartTimer(chore)}
+              title="Start focus timer"
+              aria-label="Start focus timer"
+            >
+              <Timer size={15} />
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              style={{ width: 30, height: 30, color: chore.is_top3 ? 'var(--accent)' : undefined }}
+              onClick={() => onToggleTop3(chore)}
+              title={chore.is_top3 ? 'Unpin from Top 3' : 'Pin to Top 3'}
+              aria-label="Toggle Anchor"
+            >
+              <Star size={14} fill={chore.is_top3 ? 'currentColor' : 'none'} />
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export default function TodayView({
   data,
   ownerFilter,
@@ -160,11 +233,15 @@ export default function TodayView({
   onInspectTask,
   onToggleSubtask,
   onStartTimer,
+  onStartChoreTimer,
   onOpenTimer,
   onOpenPickOne,
   onToggleRoutineStep,
   onResetRoutine,
   onCompleteChore,
+  onUndoChore,
+  onToggleChoreTop3,
+  onEditChore,
   onNavigate,
 }) {
   const settings = data.settings || {};
@@ -172,26 +249,26 @@ export default function TodayView({
   const hour = data.hour ?? new Date().getHours();
   const [anchorInput, setAnchorInput] = useState('');
   const [plateInput, setPlateInput] = useState('');
+  const [plateFilter, setPlateFilter] = useState('all'); // 'all' | 'tasks' | 'chores'
   const [doneOpen, setDoneOpen] = useState(false);
-  const [choresOpen, setChoresOpen] = useState(true);
 
   const primaryName = settings.primary_member_name || 'Me';
   const partnerName = settings.partner_member_name || 'Partner';
+  const routines = data.routines || [];
 
   // Pick default routine based on time of day
   const defaultRoutineId = useMemo(() => {
-    const routines = data.routines || [];
     if (!routines.length) return null;
     const preferred = hour < 13 ? 'morning' : hour < 17 ? 'afternoon' : 'evening';
     const match = routines.find((r) => r.time_of_day === preferred);
     return (match || routines[0]).id;
-  }, [data.routines, hour]);
+  }, [routines, hour]);
 
   const [selectedRoutineId, setSelectedRoutineId] = useState(null);
-  const activeRoutine = useMemo(() => {
-    const routines = data.routines || [];
-    return routines.find((r) => r.id === (selectedRoutineId ?? defaultRoutineId)) || routines[0] || null;
-  }, [data.routines, selectedRoutineId, defaultRoutineId]);
+  const activeRoutine = useMemo(
+    () => routines.find((r) => r.id === (selectedRoutineId ?? defaultRoutineId)) || routines[0] || null,
+    [routines, selectedRoutineId, defaultRoutineId]
+  );
 
   const matchesOwner = (item) => ownerFilter === 'all' || item.owner === ownerFilter;
   const matchesEnergy = (item) => energyFilter === 'all' || item.energy === energyFilter;
@@ -201,10 +278,36 @@ export default function TodayView({
     [data.tasks, ownerFilter, energyFilter]
   );
 
-  const anchorTasks = todayTasks.filter((t) => t.is_top3);
-  const plateTasks = todayTasks.filter((t) => !t.is_top3);
+  const readyChores = useMemo(
+    () => (data.chores || []).filter((c) => c.freshness_state === 'ready' && matchesOwner(c) && matchesEnergy(c)),
+    [data.chores, ownerFilter, energyFilter]
+  );
 
-  const doneToday = useMemo(
+  // Unified Today's Anchor (Top 3 tasks + pinned ready chores)
+  const anchorItems = useMemo(
+    () => [
+      ...todayTasks.filter((t) => t.is_top3).map((t) => ({ kind: 'task', item: t })),
+      ...readyChores.filter((c) => c.is_top3).map((c) => ({ kind: 'chore', item: c })),
+    ],
+    [todayTasks, readyChores]
+  );
+
+  // Unified On Today's Plate (remaining tasks + ready chores)
+  const plateTasks = todayTasks.filter((t) => !t.is_top3);
+  const plateChores = readyChores.filter((c) => !c.is_top3);
+  const plateItems = useMemo(() => {
+    const out = [];
+    if (plateFilter !== 'chores') {
+      out.push(...plateTasks.map((t) => ({ kind: 'task', item: t })));
+    }
+    if (plateFilter !== 'tasks') {
+      out.push(...plateChores.map((c) => ({ kind: 'chore', item: c })));
+    }
+    return out;
+  }, [plateTasks, plateChores, plateFilter]);
+
+  // Accurate Done Today (tasks + chores completed today)
+  const doneTasksToday = useMemo(
     () =>
       (data.tasks || []).filter(
         (t) =>
@@ -215,15 +318,24 @@ export default function TodayView({
     [data.tasks, todayStr, ownerFilter]
   );
 
-  const totalForWhisper = doneToday.length + (data.tasks || []).filter((t) => t.status === 'today' && matchesOwner(t)).length;
-
-  const readyChores = useMemo(
+  const doneChoresToday = useMemo(
     () =>
-      (data.chores || [])
-        .filter((c) => c.freshness_state === 'ready' && matchesOwner(c) && matchesEnergy(c))
-        .slice(0, 3),
-    [data.chores, ownerFilter, energyFilter]
+      (data.chores || []).filter(
+        (c) =>
+          (c.last_completed_at || '').slice(0, 10) === todayStr &&
+          c.freshness_state !== 'ready' &&
+          matchesOwner(c)
+      ),
+    [data.chores, todayStr, ownerFilter]
   );
+
+  const doneCount = doneTasksToday.length + doneChoresToday.length;
+  const openCountAllEnergy = useMemo(() => {
+    const t = (data.tasks || []).filter((x) => x.status === 'today' && matchesOwner(x)).length;
+    const c = (data.chores || []).filter((x) => x.freshness_state === 'ready' && matchesOwner(x)).length;
+    return t + c;
+  }, [data.tasks, data.chores, ownerFilter]);
+  const totalForWhisper = doneCount + openCountAllEnergy;
 
   const submitAnchor = (e) => {
     e.preventDefault();
@@ -262,16 +374,18 @@ export default function TodayView({
             {greetingForHour(hour)}, {data.current_user?.name || primaryName}.
           </h1>
           <p className="view-whisper">
-            {doneToday.length > 0 ? (
+            {doneCount > 0 ? (
               <>
-                <em>{doneToday.length} of {totalForWhisper}</em> tucked away so far
+                <em>{doneCount} of {totalForWhisper}</em> tucked away so far
                 {data.summary?.focus_minutes_today > 0
                   ? ` · ${data.summary.focus_minutes_today}m focused`
                   : ''}
                 .
               </>
-            ) : totalForWhisper > 0 ? (
-              <>A calm place to start — just pick one gentle anchor.</>
+            ) : openCountAllEnergy > 0 ? (
+              <>
+                <em>{openCountAllEnergy}</em> gentle {openCountAllEnergy === 1 ? 'thing' : 'things'} on today’s plate — pick one anchor to begin.
+              </>
             ) : (
               <>Nothing pressing right now. Breathe easy.</>
             )}
@@ -330,41 +444,54 @@ export default function TodayView({
         </div>
       </div>
 
-      <div className="today-grid">
-        {/* Left Primary Column */}
+      <div className={`today-grid ${activeRoutine ? '' : 'single-col'}`}>
+        {/* Primary Unified Column */}
         <div className="stack-lg">
           {/* Today's Top 3 (Anchor) */}
           <section className="paper-card anchor-card">
             <div className="card-head">
               <div className="card-title-group">
                 <h2 className="card-title">Today’s Anchor</h2>
-                <span className="card-meta num">{anchorTasks.length}/3</span>
+                <span className="card-meta num">{anchorItems.length}/3</span>
               </div>
               <span className="chip fig">Top 3</span>
             </div>
             <div className="card-body">
-              {anchorTasks.length === 0 ? (
+              {anchorItems.length === 0 ? (
                 <div className="empty-quiet" style={{ padding: '12px 0 6px', textAlign: 'left' }}>
-                  Pin up to three things that would make today feel complete.
+                  Pin up to three tasks or chores that would make today feel complete.
                 </div>
               ) : (
                 <div className="task-list">
-                  {anchorTasks.map((t) => (
-                    <TaskRow
-                      key={t.id}
-                      task={t}
-                      settings={settings}
-                      onToggleDone={onToggleTaskDone}
-                      onToggleTop3={onToggleTop3}
-                      onInspect={onInspectTask}
-                      onToggleSubtask={onToggleSubtask}
-                      onStartTimer={onStartTimer}
-                    />
-                  ))}
+                  {anchorItems.map(({ kind, item }) =>
+                    kind === 'chore' ? (
+                      <ChoreRow
+                        key={`chore-${item.id}`}
+                        chore={item}
+                        settings={settings}
+                        onComplete={onCompleteChore}
+                        onUndo={onUndoChore}
+                        onToggleTop3={onToggleChoreTop3}
+                        onEdit={onEditChore}
+                        onStartTimer={onStartChoreTimer}
+                      />
+                    ) : (
+                      <TaskRow
+                        key={`task-${item.id}`}
+                        task={item}
+                        settings={settings}
+                        onToggleDone={onToggleTaskDone}
+                        onToggleTop3={onToggleTop3}
+                        onInspect={onInspectTask}
+                        onToggleSubtask={onToggleSubtask}
+                        onStartTimer={onStartTimer}
+                      />
+                    )
+                  )}
                 </div>
               )}
 
-              {anchorTasks.length < 3 && (
+              {anchorItems.length < 3 && (
                 <form className="inline-add" onSubmit={submitAnchor}>
                   <Plus size={15} color="var(--ink-muted)" />
                   <input
@@ -382,42 +509,76 @@ export default function TodayView({
             </div>
           </section>
 
-          {/* On Today's Plate */}
+          {/* Unified On Today's Plate (Tasks + Ready Chores) */}
           <section className="paper-card">
-            <div className="card-head">
+            <div className="card-head" style={{ flexWrap: 'wrap' }}>
               <div className="card-title-group">
                 <h2 className="card-title">On Today’s Plate</h2>
-                <span className="card-meta num">{plateTasks.length}</span>
+                <span className="card-meta num">{plateItems.length}</span>
               </div>
-              <button
-                type="button"
-                className="btn btn-sm btn-soft"
-                onClick={() => onNavigate('dump')}
-              >
-                From dump ({data.summary?.inbox_count || 0})
-              </button>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                {plateChores.length > 0 && (
+                  <div className="segmented" style={{ padding: 2 }}>
+                    {[
+                      { id: 'all', label: 'All' },
+                      { id: 'tasks', label: 'Tasks' },
+                      { id: 'chores', label: `Chores (${plateChores.length})` },
+                    ].map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        className={`seg-btn ${plateFilter === f.id ? 'active' : ''}`}
+                        style={{ padding: '4px 10px', fontSize: 12 }}
+                        onClick={() => setPlateFilter(f.id)}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <button
+                  type="button"
+                  className="btn btn-sm btn-soft"
+                  onClick={() => onNavigate('dump')}
+                >
+                  From dump ({data.summary?.inbox_count || 0})
+                </button>
+              </div>
             </div>
             <div className="card-body">
-              {plateTasks.length === 0 ? (
+              {plateItems.length === 0 ? (
                 <div className="empty-quiet" style={{ padding: '10px 0 4px', textAlign: 'left' }}>
                   {energyFilter !== 'all'
-                    ? 'No other tasks at this energy level right now.'
+                    ? 'Nothing else waiting at this energy level right now.'
                     : 'Clear for now. Add something lightly or pull from your Brain Dump.'}
                 </div>
               ) : (
                 <div className="task-list">
-                  {plateTasks.map((t) => (
-                    <TaskRow
-                      key={t.id}
-                      task={t}
-                      settings={settings}
-                      onToggleDone={onToggleTaskDone}
-                      onToggleTop3={onToggleTop3}
-                      onInspect={onInspectTask}
-                      onToggleSubtask={onToggleSubtask}
-                      onStartTimer={onStartTimer}
-                    />
-                  ))}
+                  {plateItems.map(({ kind, item }) =>
+                    kind === 'chore' ? (
+                      <ChoreRow
+                        key={`chore-${item.id}`}
+                        chore={item}
+                        settings={settings}
+                        onComplete={onCompleteChore}
+                        onUndo={onUndoChore}
+                        onToggleTop3={onToggleChoreTop3}
+                        onEdit={onEditChore}
+                        onStartTimer={onStartChoreTimer}
+                      />
+                    ) : (
+                      <TaskRow
+                        key={`task-${item.id}`}
+                        task={item}
+                        settings={settings}
+                        onToggleDone={onToggleTaskDone}
+                        onToggleTop3={onToggleTop3}
+                        onInspect={onInspectTask}
+                        onToggleSubtask={onToggleSubtask}
+                        onStartTimer={onStartTimer}
+                      />
+                    )
+                  )}
                 </div>
               )}
 
@@ -437,23 +598,23 @@ export default function TodayView({
             </div>
           </section>
 
-          {/* Done Today (quiet collapsible tray) */}
-          {doneToday.length > 0 && (
+          {/* Done Today (Tasks + Chores completed today) */}
+          {doneCount > 0 && (
             <section className="paper-card tinted">
               <button
                 type="button"
                 className="tray-toggle"
                 onClick={() => setDoneOpen((v) => !v)}
               >
-                <span>Done today ({doneToday.length})</span>
+                <span>Done today ({doneCount})</span>
                 {doneOpen ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
               </button>
               {doneOpen && (
                 <div className="card-body" style={{ paddingTop: 0 }}>
                   <div className="task-list">
-                    {doneToday.map((t) => (
+                    {doneTasksToday.map((t) => (
                       <TaskRow
-                        key={t.id}
+                        key={`done-task-${t.id}`}
                         task={t}
                         settings={settings}
                         onToggleDone={onToggleTaskDone}
@@ -463,6 +624,19 @@ export default function TodayView({
                         onStartTimer={onStartTimer}
                       />
                     ))}
+                    {doneChoresToday.map((c) => (
+                      <ChoreRow
+                        key={`done-chore-${c.id}`}
+                        chore={c}
+                        settings={settings}
+                        isDoneToday
+                        onComplete={onCompleteChore}
+                        onUndo={onUndoChore}
+                        onToggleTop3={onToggleChoreTop3}
+                        onEdit={onEditChore}
+                        onStartTimer={onStartChoreTimer}
+                      />
+                    ))}
                   </div>
                 </div>
               )}
@@ -470,10 +644,9 @@ export default function TodayView({
           )}
         </div>
 
-        {/* Right Calm Companion Column */}
-        <div className="stack-lg">
-          {/* Active Routine Card */}
-          {activeRoutine && (
+        {/* Optional Routine Companion Column (hidden when no routines exist so layout stays centered) */}
+        {activeRoutine && (
+          <div className="stack-lg">
             <section className="paper-card">
               <div className="card-head" style={{ flexWrap: 'wrap' }}>
                 <div className="card-title-group">
@@ -494,9 +667,9 @@ export default function TodayView({
                 </button>
               </div>
 
-              {(data.routines || []).length > 1 && (
+              {routines.length > 1 && (
                 <div className="pill-rail" style={{ padding: '0 20px 10px' }}>
-                  {data.routines.map((r) => (
+                  {routines.map((r) => (
                     <button
                       key={r.id}
                       type="button"
@@ -546,71 +719,8 @@ export default function TodayView({
                 ))}
               </div>
             </section>
-          )}
-
-          {/* Ready Around the House */}
-          <section className="paper-card">
-            <button
-              type="button"
-              className="tray-toggle"
-              onClick={() => setChoresOpen((v) => !v)}
-            >
-              <span style={{ fontFamily: 'var(--font-serif)', fontSize: 18, fontWeight: 500, color: 'var(--ink)' }}>
-                Around the House
-              </span>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                <span className="card-meta num">
-                  {readyChores.length ? `${readyChores.length} ready` : 'All fresh'}
-                </span>
-                {choresOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
-              </span>
-            </button>
-
-            {choresOpen && (
-              <div className="card-body" style={{ paddingTop: 2 }}>
-                {readyChores.length === 0 ? (
-                  <div className="empty-quiet" style={{ padding: '8px 0 6px', textAlign: 'left' }}>
-                    Everything looks calm and freshly tended.
-                  </div>
-                ) : (
-                  <div className="task-list">
-                    {readyChores.map((c) => (
-                      <div key={c.id} className="task-row" style={{ alignItems: 'center' }}>
-                        <div className="task-row-main" style={{ alignItems: 'center' }}>
-                          <div style={{ flex: 1, minWidth: 0 }}>
-                            <div className="task-title">{c.title}</div>
-                            <div className="task-chips">
-                              <span className="chip clay">{c.room}</span>
-                              <span className="chip num">{c.est_minutes}m</span>
-                              <span className="card-meta">{c.status_label}</span>
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-sage"
-                            onClick={() => onCompleteChore(c)}
-                          >
-                            Done
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                <div style={{ marginTop: 12 }}>
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-soft"
-                    onClick={() => onNavigate('chores')}
-                  >
-                    See all chores &amp; routines
-                  </button>
-                </div>
-              </div>
-            )}
-          </section>
-        </div>
+          </div>
+        )}
       </div>
     </div>
   );

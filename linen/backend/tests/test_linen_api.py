@@ -529,3 +529,60 @@ def test_cloudflare_identity_resolution_and_anti_self_ping_handoff(client):
     )
     assert sent_log[-1][0] == "mobile_app_claire"
     assert "Jordan added to Groceries" in sent_log[-1][1]
+
+
+def test_chore_top3_pin_autoclear_and_migration(client, tmp_path, monkeypatch):
+    import sqlite3
+    from linen.backend.db import init_db
+
+    # 1. Pin chore to Today's Anchor
+    chores = client.get("/api/chores").json()
+    ready = next(c for c in chores if c["freshness_state"] == "ready")
+    assert ready["is_top3"] is False
+
+    pinned = client.patch(f"/api/chores/{ready['id']}", json={"is_top3": True}).json()
+    assert pinned["is_top3"] is True
+
+    # Morning preview picks up pinned chore in Anchors
+    pm = client.post("/api/notify/preview", json={"kind": "morning", "send": False}).json()
+    assert ready["title"] in pm["message"]
+
+    # Completing chore auto-clears is_top3
+    done = client.post(f"/api/chores/{ready['id']}/complete", json={"completed_by": "primary"}).json()
+    assert done["is_top3"] is False
+
+    # 2. Forward-compatible migration adds is_top3 to legacy DB lacking column
+    legacy_db = tmp_path / "legacy.db"
+    conn = sqlite3.connect(str(legacy_db))
+    conn.execute(
+        """CREATE TABLE chores (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL,
+            room TEXT NOT NULL DEFAULT 'General',
+            notes TEXT DEFAULT '',
+            cadence_type TEXT NOT NULL DEFAULT 'after_completion',
+            interval_days INTEGER NOT NULL DEFAULT 7,
+            weekdays_json TEXT NOT NULL DEFAULT '[]',
+            energy TEXT NOT NULL DEFAULT 'low',
+            est_minutes INTEGER DEFAULT 10,
+            owner TEXT NOT NULL DEFAULT 'shared',
+            last_completed_at TEXT,
+            last_completed_by TEXT,
+            next_due_date TEXT,
+            is_active INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL,
+            is_sample INTEGER NOT NULL DEFAULT 0
+        )"""
+    )
+    conn.execute("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+    conn.execute("INSERT INTO settings VALUES ('starter_seeded', '1')")
+    conn.commit()
+    conn.close()
+
+    monkeypatch.setenv("DATABASE_PATH", str(legacy_db))
+    init_db()
+
+    conn2 = sqlite3.connect(str(legacy_db))
+    cols = {r[1] for r in conn2.execute("PRAGMA table_info(chores)").fetchall()}
+    conn2.close()
+    assert "is_top3" in cols

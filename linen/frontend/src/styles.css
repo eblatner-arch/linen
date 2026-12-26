@@ -546,6 +546,12 @@ select:focus-visible {
   align-items: start;
 }
 
+.today-grid.single-col {
+  grid-template-columns: minmax(0, 1fr);
+  max-width: 680px;
+  margin: 0 auto;
+}
+
 .stack-lg {
   display: flex;
   flex-direction: column;

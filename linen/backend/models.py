@@ -88,6 +88,7 @@ class ChorePatch(BaseModel):
     energy: EnergyLevel | None = None
     est_minutes: int | None = Field(default=None, ge=1, le=480)
     owner: OwnerScope | None = None
+    is_top3: bool | None = None
     is_active: bool | None = None
 
 

@@ -153,6 +153,7 @@ def enrich_chore(row: sqlite3.Row | dict[str, Any], tz_name: str) -> dict[str, A
     data["freshness_state"] = freshness_state
     data["status_label"] = status_label
     data["cadence_label"] = cadence_label
+    data["is_top3"] = bool(data.get("is_top3"))
     return data
 
 
@@ -406,7 +407,7 @@ def pick_one_suggestion(
         if energy and energy != "all" and c["energy"] != energy:
             continue
         key = f"chore:{c['id']}"
-        weight = 2
+        weight = 3 if c.get("is_top3") else 2
         if energy == "low" and (c.get("est_minutes") or 10) <= 10:
             weight += 1
         candidates.append(
@@ -422,6 +423,7 @@ def pick_one_suggestion(
                     "energy": c["energy"],
                     "est_minutes": c.get("est_minutes") or 10,
                     "owner": c["owner"],
+                    "is_top3": bool(c.get("is_top3")),
                     "status_label": c["status_label"],
                 },
             )
@@ -466,8 +468,11 @@ def parse_hhmm(val: str | None, fallback: tuple[int, int]) -> tuple[int, int]:
 
 def compose_morning_digest(conn: sqlite3.Connection, tz_name: str) -> tuple[str, str] | None:
     today_tasks = fetch_tasks(conn, status="today")
-    anchors = [t["title"] for t in today_tasks if t["is_top3"]][:3]
     ready_chores = [c for c in fetch_chores(conn, tz_name) if c["freshness_state"] == "ready"]
+    anchors = (
+        [t["title"] for t in today_tasks if t["is_top3"]]
+        + [c["title"] for c in ready_chores if c.get("is_top3")]
+    )[:3]
 
     if not today_tasks and not ready_chores:
         return None
