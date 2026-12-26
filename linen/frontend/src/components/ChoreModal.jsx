@@ -3,12 +3,13 @@ import { Bell, Heart, Send, Trash2 } from 'lucide-react';
 import { ConfirmModal, SheetModal } from './SheetModal.jsx';
 import RecurrencePicker from './RecurrencePicker.jsx';
 
-const SUGGESTED_ROOMS = ['Kitchen', 'Living', 'Bedroom', 'Bath', 'Laundry', 'Entry', 'General'];
+const DEFAULT_ROOMS = ['Kitchen', 'Living', 'Bedroom', 'Bath', 'Laundry', 'Entry', 'General'];
 const DEFAULT_RECURRENCE = { mode: 'after_completion', interval: 7, unit: 'days' };
 
 export default function ChoreModal({
   open,
   chore,
+  rooms = [],
   settings,
   currentUser,
   onClose,
@@ -17,9 +18,10 @@ export default function ChoreModal({
   onDelete,
   onSendNudge,
 }) {
+  const baseRooms = rooms.length > 0 ? rooms : DEFAULT_ROOMS;
   const isEdit = Boolean(chore);
   const [title, setTitle] = useState('');
-  const [room, setRoom] = useState('Kitchen');
+  const [room, setRoom] = useState(baseRooms[0] || 'General');
   const [notes, setNotes] = useState('');
   const [recurrence, setRecurrence] = useState(DEFAULT_RECURRENCE);
   const [nextDueDate, setNextDueDate] = useState('');
@@ -49,7 +51,7 @@ export default function ChoreModal({
       setIsEssential(Boolean(chore.is_essential));
     } else {
       setTitle('');
-      setRoom('Kitchen');
+      setRoom(baseRooms[0] || 'General');
       setNotes('');
       setRecurrence(DEFAULT_RECURRENCE);
       setNextDueDate('');
@@ -128,17 +130,20 @@ export default function ChoreModal({
           <div className="field-row">
             <div className="field">
               <label className="field-label">Room / Zone</label>
-              <input
-                className="input"
-                list="linen-rooms-list"
+              <select
+                className="select"
                 value={room}
                 onChange={(e) => setRoom(e.target.value)}
-              />
-              <datalist id="linen-rooms-list">
-                {SUGGESTED_ROOMS.map((r) => (
-                  <option key={r} value={r} />
+              >
+                {(room && !baseRooms.some((r) => r.toLowerCase() === room.toLowerCase())
+                  ? [...baseRooms, room]
+                  : baseRooms
+                ).map((r) => (
+                  <option key={r} value={r}>
+                    {r}
+                  </option>
                 ))}
-              </datalist>
+              </select>
             </div>
             <div className="field">
               <label className="field-label">Who</label>

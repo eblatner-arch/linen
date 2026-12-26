@@ -222,6 +222,7 @@ def init_db() -> None:
             "notify_last_evening_date": "",
             "gemini_api_key": "",
             "gemini_model": "gemini-3.1-flash-lite",
+            "rooms_json": json.dumps(["Kitchen", "Living", "Bedroom", "Bath", "Laundry", "Entry", "General"]),
             "theme": "light",
         }
         for k, v in defaults.items():

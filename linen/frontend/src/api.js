@@ -210,6 +210,8 @@ export const api = {
   getSettings: () => request('/settings'),
   updateSettings: (payload) =>
     request('/settings', { method: 'PATCH', body: JSON.stringify(payload) }),
+  renameRoom: (old_name, new_name) =>
+    request('/rooms/rename', { method: 'POST', body: JSON.stringify({ old_name, new_name }) }),
   sendNudge: (payload) =>
     request('/notify/nudge', { method: 'POST', body: JSON.stringify(payload) }),
   testNotify: (target, serviceOverride, appUrlOverride) =>

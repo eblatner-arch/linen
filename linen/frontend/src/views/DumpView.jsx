@@ -10,8 +10,11 @@ import {
   ListTree,
   Mic,
   MicOff,
+  Pause,
+  Play,
   Plus,
   RefreshCw,
+  RotateCcw,
   Square,
   Star,
   Trash2,
@@ -75,8 +78,13 @@ export default function DumpView({
   const [listening, setListening] = useState(false);
   const [recording, setRecording] = useState(false);
   const [recSeconds, setRecSeconds] = useState(0);
+  const [pendingAudio, setPendingAudio] = useState(null); // { base64, mimeType, durationSec, objectUrl }
+  const [playingPreview, setPlayingPreview] = useState(false);
   const recorderRef = useRef(null);
   const recTimerRef = useRef(null);
+  const recSecondsRef = useRef(0);
+  const audioRef = useRef(null);
+  const pendingAudioUrlRef = useRef(null);
 
   const [parsing, setParsing] = useState(false);
   const [review, setReview] = useState(null); // { transcript, fromAudio, sourceTaskId, items: [{...item, _checked, _key}] }
@@ -95,10 +103,31 @@ export default function DumpView({
     }
   }, [data.current_user?.member]);
 
+  const clearPendingAudio = () => {
+    if (audioRef.current) {
+      try {
+        audioRef.current.pause();
+        audioRef.current.currentTime = 0;
+      } catch {
+        // ignore
+      }
+    }
+    if (pendingAudioUrlRef.current) {
+      URL.revokeObjectURL(pendingAudioUrlRef.current);
+      pendingAudioUrlRef.current = null;
+    }
+    setPlayingPreview(false);
+    setPendingAudio(null);
+  };
+
   useEffect(() => {
     return () => {
       if (recTimerRef.current) clearInterval(recTimerRef.current);
       recorderRef.current?.cancel?.();
+      if (pendingAudioUrlRef.current) {
+        URL.revokeObjectURL(pendingAudioUrlRef.current);
+        pendingAudioUrlRef.current = null;
+      }
     };
   }, []);
 
@@ -121,7 +150,7 @@ export default function DumpView({
 
   const handleFormSubmit = (e) => {
     e?.preventDefault();
-    if (!text.trim() || parsing || recording) return;
+    if ((!text.trim() && !pendingAudio) || parsing || recording) return;
     if (geminiEnabled) {
       handleSmartSortText();
     } else {
@@ -160,42 +189,64 @@ export default function DumpView({
   };
 
   const handleSmartSortText = () => {
-    if (!text.trim() || parsing) return;
-    runSmartParse({ text: text.trim() }, { fromAudio: false });
+    if ((!text.trim() && !pendingAudio) || parsing || recording) return;
+    runSmartParse(
+      {
+        text: text.trim() || undefined,
+        audio_base64: pendingAudio?.base64,
+        audio_mime: pendingAudio?.mimeType,
+      },
+      { fromAudio: Boolean(pendingAudio) }
+    );
+  };
+
+  const startNewRecording = async () => {
+    clearPendingAudio();
+    try {
+      const rec = await startAudioRecorder();
+      recorderRef.current = rec;
+      recSecondsRef.current = 0;
+      setRecSeconds(0);
+      setRecording(true);
+      recTimerRef.current = setInterval(() => {
+        recSecondsRef.current += 1;
+        setRecSeconds(recSecondsRef.current);
+      }, 1000);
+    } catch {
+      onToast?.('Microphone permission denied or unavailable.');
+    }
+  };
+
+  const cancelRecording = () => {
+    if (recTimerRef.current) clearInterval(recTimerRef.current);
+    setRecording(false);
+    recorderRef.current?.cancel?.();
+    recorderRef.current = null;
+    recSecondsRef.current = 0;
+    setRecSeconds(0);
   };
 
   const handleVoiceButton = async () => {
     if (geminiEnabled && audioSupported) {
       if (recording) {
-        // Stop recording and send clip to Gemini
         if (recTimerRef.current) clearInterval(recTimerRef.current);
         setRecording(false);
         const active = recorderRef.current;
         recorderRef.current = null;
         if (!active) return;
+        const elapsed = Math.max(1, recSecondsRef.current);
         try {
-          const { base64, mimeType } = await active.stop();
-          await runSmartParse(
-            { audio_base64: base64, audio_mime: mimeType, text: text.trim() || undefined },
-            { fromAudio: true }
-          );
+          const { base64, mimeType, objectUrl } = await active.stop();
+          pendingAudioUrlRef.current = objectUrl;
+          setPlayingPreview(false);
+          setPendingAudio({ base64, mimeType, durationSec: elapsed, objectUrl });
         } catch (err) {
           onToast?.(err.message || 'Could not read voice recording.');
         }
         return;
       }
 
-      try {
-        const rec = await startAudioRecorder();
-        recorderRef.current = rec;
-        setRecSeconds(0);
-        setRecording(true);
-        recTimerRef.current = setInterval(() => {
-          setRecSeconds((s) => s + 1);
-        }, 1000);
-      } catch {
-        onToast?.('Microphone permission denied or unavailable.');
-      }
+      await startNewRecording();
       return;
     }
 
@@ -221,7 +272,10 @@ export default function DumpView({
       return;
     }
     setReview(null);
-    if (!sourceTaskId) setText('');
+    if (!sourceTaskId) {
+      setText('');
+      clearPendingAudio();
+    }
     await onCommitAiDump(chosen);
     if (sourceTaskId) {
       await onDeleteTask(sourceTaskId);
@@ -274,6 +328,68 @@ export default function DumpView({
           onChange={(e) => setText(e.target.value)}
           onKeyDown={handleKeyDown}
         />
+        {pendingAudio && !recording && (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 10,
+              padding: '8px 12px',
+              margin: '0 0 10px',
+              borderRadius: 12,
+              background: 'var(--bg-soft)',
+              border: '1px solid var(--hairline)',
+              flexWrap: 'wrap',
+            }}
+          >
+            <audio
+              ref={audioRef}
+              src={pendingAudio.objectUrl}
+              onEnded={() => setPlayingPreview(false)}
+              onPause={() => setPlayingPreview(false)}
+              onPlay={() => setPlayingPreview(true)}
+            />
+            <button
+              type="button"
+              className="btn btn-soft btn-sm"
+              style={{ padding: '5px 10px' }}
+              onClick={() => {
+                const el = audioRef.current;
+                if (!el) return;
+                if (playingPreview) {
+                  el.pause();
+                } else {
+                  el.play().catch(() => {});
+                }
+              }}
+              aria-label={playingPreview ? 'Pause preview' : 'Play preview'}
+            >
+              {playingPreview ? <Pause size={13} /> : <Play size={13} />}
+              {playingPreview ? 'Pause' : 'Play'}
+            </button>
+            <span className="num" style={{ fontSize: 13, color: 'var(--ink-soft)', flex: 1 }}>
+              Voice note ready · {pendingAudio.durationSec}s
+            </span>
+            <button
+              type="button"
+              className="btn btn-soft btn-sm"
+              disabled={parsing}
+              onClick={startNewRecording}
+            >
+              <RotateCcw size={13} /> Re-record
+            </button>
+            <button
+              type="button"
+              className="btn btn-danger-soft btn-sm"
+              disabled={parsing}
+              onClick={clearPendingAudio}
+              aria-label="Discard voice note"
+              style={{ padding: '5px 9px' }}
+            >
+              <Trash2 size={13} />
+            </button>
+          </div>
+        )}
         <div className="dump-footer">
           <div className="pill-rail">
             {[
@@ -296,7 +412,7 @@ export default function DumpView({
             ))}
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            {((geminiEnabled && audioSupported) || voiceSupported) && (
+            {((geminiEnabled && audioSupported) || voiceSupported) && !pendingAudio && (
               <button
                 type="button"
                 className={`mic-btn ${recording || listening ? 'listening' : ''}`}
@@ -306,7 +422,7 @@ export default function DumpView({
                 {recording ? (
                   <>
                     <Square size={11} fill="currentColor" />
-                    Stop &amp; Sort ({recSeconds}s)
+                    Stop ({recSeconds}s)
                   </>
                 ) : listening ? (
                   <>
@@ -317,6 +433,16 @@ export default function DumpView({
                     <Mic size={14} /> {geminiEnabled && audioSupported ? 'Voice Dump' : 'Speak'}
                   </>
                 )}
+              </button>
+            )}
+
+            {recording && (
+              <button
+                type="button"
+                className="btn btn-soft btn-sm"
+                onClick={cancelRecording}
+              >
+                Cancel
               </button>
             )}
 
@@ -333,7 +459,7 @@ export default function DumpView({
                 <button
                   type="submit"
                   className="btn btn-primary btn-sm"
-                  disabled={!text.trim() || parsing || recording}
+                  disabled={(!text.trim() && !pendingAudio) || parsing || recording}
                 >
                   <Layers size={14} /> {parsing ? 'Sorting…' : 'Smart Sort'}
                 </button>
@@ -656,9 +782,36 @@ export default function DumpView({
                         <span className="chip chambray">List · {it.list_name || 'List'}</span>
                       )}
                       {it.kind === 'chore' && (
-                        <span className="chip clay" style={{ gap: 4 }}>
-                          <RefreshCw size={10} /> Chore · {it.room || 'General'}
-                        </span>
+                        <select
+                          className="chip clay"
+                          aria-label="Chore room"
+                          value={it.room || 'General'}
+                          style={{
+                            cursor: 'pointer',
+                            padding: '2px 6px',
+                            fontSize: 11.5,
+                            appearance: 'auto',
+                          }}
+                          onChange={(e) =>
+                            updateReviewItem(it._key, (x) => ({
+                              ...x,
+                              room: e.target.value,
+                            }))
+                          }
+                        >
+                          {Array.from(
+                            new Set([
+                              ...((data.rooms && data.rooms.length > 0)
+                                ? data.rooms
+                                : ['Kitchen', 'Living', 'Bedroom', 'Bath', 'Laundry', 'Entry', 'General']),
+                              it.room || 'General',
+                            ])
+                          ).map((r) => (
+                            <option key={r} value={r}>
+                              {r}
+                            </option>
+                          ))}
+                        </select>
                       )}
                       {it.kind === 'task' && (
                         <span className="chip fig">

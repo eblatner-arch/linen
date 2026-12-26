@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Bell, BellOff, Download, Send, Smartphone, Trash2 } from 'lucide-react';
+import { Bell, BellOff, Check, Download, Pencil, Plus, Send, Smartphone, Trash2, X } from 'lucide-react';
 import { api } from '../api.js';
 import {
   getCurrentSubscription,
@@ -16,19 +16,27 @@ const PRESET_GEMINI_MODELS = [
 ];
 const PRESET_GEMINI_IDS = new Set(PRESET_GEMINI_MODELS.map((m) => m.id));
 
+const DEFAULT_ROOMS = ['Kitchen', 'Living', 'Bedroom', 'Bath', 'Laundry', 'Entry', 'General'];
+
 export default function SettingsView({
   settings,
+  rooms = [],
   currentUser,
   pushSubscriptions = [],
   themeMode,
   onChangeTheme,
   onSaveSettings,
+  onRenameRoom,
   onTestNotify,
   onPreviewNotify,
   onClearSamples,
   onRefresh,
   onToast,
 }) {
+  const roomList = rooms.length > 0 ? rooms : DEFAULT_ROOMS;
+  const [newRoom, setNewRoom] = useState('');
+  const [editingRoom, setEditingRoom] = useState(null);
+  const [editingRoomValue, setEditingRoomValue] = useState('');
   const [primaryName, setPrimaryName] = useState(settings?.primary_member_name || 'Me');
   const [partnerName, setPartnerName] = useState(settings?.partner_member_name || 'Partner');
   const [primaryEmail, setPrimaryEmail] = useState(settings?.primary_member_email || '');
@@ -718,6 +726,147 @@ export default function SettingsView({
                   Save preferences
                 </button>
               </div>
+            </form>
+          </div>
+        </section>
+
+        <section className="paper-card">
+          <div className="card-head">
+            <h2 className="card-title">Rooms &amp; Zones</h2>
+            <span className="card-meta num">{roomList.length}</span>
+          </div>
+          <div className="card-body">
+            <p className="card-meta" style={{ marginTop: 0, marginBottom: 14, lineHeight: 1.5 }}>
+              Used for chores and Gemini Smart Brain Dump. Renaming a room also updates existing chores in that room.
+            </p>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 14 }}>
+              {roomList.map((r) =>
+                editingRoom === r ? (
+                  <form
+                    key={r}
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const next = editingRoomValue.trim();
+                      setEditingRoom(null);
+                      if (!next || next === r) return;
+                      onRenameRoom?.(r, next);
+                    }}
+                  >
+                    <input
+                      autoFocus
+                      className="input"
+                      style={{ width: 140, padding: '4px 8px', fontSize: 13 }}
+                      value={editingRoomValue}
+                      onChange={(e) => setEditingRoomValue(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') setEditingRoom(null);
+                      }}
+                    />
+                    <button
+                      type="submit"
+                      className="btn btn-primary btn-sm"
+                      style={{ padding: '4px 7px' }}
+                      aria-label="Save room name"
+                    >
+                      <Check size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-soft btn-sm"
+                      style={{ padding: '4px 7px' }}
+                      onClick={() => setEditingRoom(null)}
+                      aria-label="Cancel rename"
+                    >
+                      <X size={13} />
+                    </button>
+                  </form>
+                ) : (
+                  <span
+                    key={r}
+                    className="chip"
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      padding: '5px 9px',
+                      fontSize: 13,
+                    }}
+                  >
+                    <button
+                      type="button"
+                      style={{
+                        background: 'none',
+                        border: 'none',
+                        padding: 0,
+                        margin: 0,
+                        color: 'inherit',
+                        font: 'inherit',
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 5,
+                      }}
+                      title="Rename room"
+                      onClick={() => {
+                        setEditingRoom(r);
+                        setEditingRoomValue(r);
+                      }}
+                    >
+                      {r}
+                      <Pencil size={11} style={{ opacity: 0.55 }} />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={roomList.length <= 1}
+                      aria-label={`Remove ${r}`}
+                      title={roomList.length <= 1 ? 'Keep at least one room' : `Remove ${r}`}
+                      style={{
+                        background: 'none',
+                        border: 'none',
+                        padding: 0,
+                        margin: 0,
+                        color: 'var(--ink-muted)',
+                        cursor: roomList.length <= 1 ? 'not-allowed' : 'pointer',
+                        opacity: roomList.length <= 1 ? 0.35 : 0.8,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                      }}
+                      onClick={() => {
+                        const nextRooms = roomList.filter((item) => item !== r);
+                        onSaveSettings({ rooms: nextRooms });
+                      }}
+                    >
+                      <X size={12} />
+                    </button>
+                  </span>
+                )
+              )}
+            </div>
+            <form
+              style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}
+              onSubmit={(e) => {
+                e.preventDefault();
+                const trimmed = newRoom.trim().slice(0, 40);
+                if (!trimmed) return;
+                if (roomList.some((x) => x.toLowerCase() === trimmed.toLowerCase())) {
+                  onToast?.(`"${trimmed}" is already in your rooms list`);
+                  return;
+                }
+                onSaveSettings({ rooms: [...roomList, trimmed] });
+                setNewRoom('');
+              }}
+            >
+              <input
+                className="input"
+                style={{ flex: 1, minWidth: 200 }}
+                value={newRoom}
+                onChange={(e) => setNewRoom(e.target.value)}
+                placeholder="Add a room (e.g., Nursery, Garage, Patio)…"
+              />
+              <button type="submit" className="btn btn-soft btn-sm" disabled={!newRoom.trim()}>
+                <Plus size={14} /> Add
+              </button>
             </form>
           </div>
         </section>

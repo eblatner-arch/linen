@@ -23,6 +23,34 @@ from .recurrence import (
 )
 
 WEEKDAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+DEFAULT_ROOMS = ["Kitchen", "Living", "Bedroom", "Bath", "Laundry", "Entry", "General"]
+
+
+def parse_rooms_list(raw: list[str] | str | None) -> list[str]:
+    if isinstance(raw, str):
+        try:
+            parsed = json.loads(raw)
+        except ValueError:
+            parsed = []
+    elif isinstance(raw, list):
+        parsed = raw
+    else:
+        parsed = []
+    seen: set[str] = set()
+    cleaned: list[str] = []
+    for item in parsed:
+        name = str(item or "").strip()[:40]
+        if not name:
+            continue
+        low = name.lower()
+        if low not in seen:
+            seen.add(low)
+            cleaned.append(name)
+    return cleaned or list(DEFAULT_ROOMS)
+
+
+def get_configured_rooms(settings: dict[str, str]) -> list[str]:
+    return parse_rooms_list(settings.get("rooms_json"))
 
 
 def local_now(tz_name: str) -> datetime:
@@ -346,7 +374,7 @@ def build_bootstrap(
     chores = fetch_chores(conn, tz_name)
     routines = fetch_routines(conn, tz_name)
     lists = fetch_lists(conn)
-    rooms = sorted({c["room"] for c in chores if c.get("room")})
+    rooms = get_configured_rooms(settings)
 
     today_str = now.date().isoformat()
     done_today = [

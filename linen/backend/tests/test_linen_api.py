@@ -975,3 +975,51 @@ def test_gemini_models_helium_thinking_migration_and_custom_id(client, tmp_path,
     assert captured_contexts[-1]["default_owner"] == "primary"
 
     client.patch("/api/settings", json={"clear_gemini_api_key": True})
+
+
+def test_custom_rooms_settings_rename_and_gemini_context(client, monkeypatch):
+    # 1. Default rooms are exposed via bootstrap
+    b0 = client.get("/api/bootstrap").json()
+    assert "Kitchen" in b0["rooms"]
+    assert len(b0["rooms"]) >= 5
+
+    # 2. Updating rooms in settings preserves exact order
+    client.patch("/api/settings", json={"rooms": ["Kitchen", "Nursery", "Mudroom"]})
+    b1 = client.get("/api/bootstrap").json()
+    assert b1["rooms"] == ["Kitchen", "Nursery", "Mudroom"]
+
+    # 3. Renaming a room updates both settings and existing chores in that room
+    chore = client.post(
+        "/api/chores",
+        json={"title": "Wipe changing table", "room": "Nursery"},
+    ).json()
+    assert chore["room"] == "Nursery"
+
+    renamed = client.post(
+        "/api/rooms/rename",
+        json={"old_name": "Nursery", "new_name": "Kids Room"},
+    )
+    assert renamed.status_code == 200
+    assert renamed.json()["rooms"] == ["Kitchen", "Kids Room", "Mudroom"]
+    assert renamed.json()["updated_chores"] >= 1
+
+    b2 = client.get("/api/bootstrap").json()
+    assert b2["rooms"] == ["Kitchen", "Kids Room", "Mudroom"]
+    updated_chore = next(c for c in b2["chores"] if c["id"] == chore["id"])
+    assert updated_chore["room"] == "Kids Room"
+
+    # 4. Gemini Smart Sort context receives configured rooms
+    client.patch("/api/settings", json={"gemini_api_key": "AIzaSyRoomTest12345"})
+    captured_contexts = []
+
+    async def fake_parse_dump(_key, _model, text=None, audio_base64=None, audio_mime=None, context=None):
+        captured_contexts.append(context)
+        return {"transcript": "", "items": [], "model": _model}
+
+    monkeypatch.setattr("linen.backend.main.parse_brain_dump", fake_parse_dump)
+    r_ai = client.post("/api/ai/parse-dump", json={"text": "sweep mudroom"})
+    assert r_ai.status_code == 200
+    assert "Kids Room" in captured_contexts[-1]["rooms"]
+    assert "Mudroom" in captured_contexts[-1]["rooms"]
+
+    client.patch("/api/settings", json={"clear_gemini_api_key": True})

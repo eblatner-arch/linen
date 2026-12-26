@@ -79,7 +79,8 @@ export async function startAudioRecorder() {
             const actualMime = recorder.mimeType || mimeType || 'audio/mp4';
             const blob = new Blob(chunks, { type: actualMime });
             const base64 = await blobToBase64(blob);
-            resolve({ base64, mimeType: actualMime });
+            const objectUrl = URL.createObjectURL(blob);
+            resolve({ base64, mimeType: actualMime, objectUrl });
           } catch (err) {
             reject(err);
           }

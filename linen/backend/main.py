@@ -36,6 +36,7 @@ from .models import (
     PromoteChoreRequest,
     PushSubscribeRequest,
     PushTestRequest,
+    RoomRenameRequest,
     RoutineCreate,
     RoutinePatch,
     RoutineStepCreate,
@@ -75,12 +76,14 @@ from .services import (
     fetch_routines,
     fetch_tasks,
     fetch_today_focus_minutes,
+    get_configured_rooms,
     get_settings_dict,
     get_vapid_subject,
     local_now,
     local_today,
     maybe_send_handoff,
     parse_hhmm,
+    parse_rooms_list,
     pick_one_suggestion,
     resolve_actor,
     run_scheduled_notifications_tick,
@@ -120,7 +123,7 @@ async def lifespan(_app: FastAPI):
             pass
 
 
-app = FastAPI(title="Linen — Daily Rhythm & Home", version="1.6.2", lifespan=lifespan)
+app = FastAPI(title="Linen — Daily Rhythm & Home", version="1.6.3", lifespan=lifespan)
 
 
 def _current_user(request: Request, settings: dict[str, str]) -> dict[str, Any]:
@@ -1240,6 +1243,12 @@ async def patch_settings(body: SettingsPatch) -> dict[str, str]:
         for k, v in data.items():
             if k == "clear_gemini_api_key" or v is None:
                 continue
+            if k == "rooms":
+                conn.execute(
+                    "INSERT INTO settings(key, value) VALUES ('rooms_json', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    (json.dumps(parse_rooms_list(v)),),
+                )
+                continue
             if k == "gemini_api_key":
                 val = str(v).strip()
                 if not val:
@@ -1266,6 +1275,42 @@ async def patch_settings(body: SettingsPatch) -> dict[str, str]:
         updated = sanitize_settings_for_client(get_settings_dict(conn))
     await _emit("settings")
     return updated
+
+
+@app.post("/api/rooms/rename")
+async def rename_room(body: RoomRenameRequest) -> dict[str, Any]:
+    old_name = body.old_name.strip()
+    new_name = body.new_name.strip()[:40]
+    if not old_name or not new_name:
+        raise HTTPException(status_code=400, detail="Room name cannot be empty.")
+
+    with get_conn() as conn:
+        current = get_configured_rooms(get_settings_dict(conn))
+        replaced = False
+        next_rooms: list[str] = []
+        for r in current:
+            if r.lower() == old_name.lower():
+                if not replaced:
+                    next_rooms.append(new_name)
+                    replaced = True
+            else:
+                next_rooms.append(r)
+        if not replaced:
+            next_rooms.append(new_name)
+        cleaned = parse_rooms_list(next_rooms)
+        conn.execute(
+            "INSERT INTO settings(key, value) VALUES ('rooms_json', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (json.dumps(cleaned),),
+        )
+        cur = conn.execute(
+            "UPDATE chores SET room = ? WHERE lower(room) = lower(?)",
+            (new_name, old_name),
+        )
+        updated_chores = cur.rowcount
+
+    await _emit("settings")
+    await _emit("chores")
+    return {"rooms": cleaned, "updated_chores": updated_chores}
 
 
 # ---------- Google Gemini Smart Brain Dump (Voice + Text) ----------
@@ -1302,7 +1347,14 @@ async def ai_parse_dump(body: AiParseDumpRequest, request: Request) -> dict[str,
         now = local_now(tz_name)
         lists = fetch_lists(conn)
         chores = fetch_chores(conn, tz_name)
-        rooms = sorted({c["room"] for c in chores if c.get("room")} | {"Kitchen", "Living", "Bedroom", "Bath", "Laundry", "General"})
+        configured_rooms = get_configured_rooms(s)
+        seen_rooms = {r.lower() for r in configured_rooms}
+        rooms = list(configured_rooms)
+        for c in chores:
+            cr = (c.get("room") or "").strip()
+            if cr and cr.lower() not in seen_rooms:
+                seen_rooms.add(cr.lower())
+                rooms.append(cr)
         actor = _current_user(request, s)
 
     key = (s.get("gemini_api_key") or "").strip()

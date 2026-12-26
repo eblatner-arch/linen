@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.6.3
+- **Voice Dump** now stages your recording locally instead of immediately sending it to Gemini:
+  - Mid-recording **Cancel** button discards the take immediately with zero API call.
+  - Stopping shows a calm preview bar with **Play / Pause**, duration, **Re-record**, and **Discard** — nothing is sent to Gemini until you tap **Smart Sort**.
+- **Settings → Rooms & Zones:** Add, rename (automatically updating existing chores in that room), or remove household rooms — synced automatically to Chore creation, Brain Dump Review, and Gemini Smart Sort.
+
 ## 1.6.2
 - Made **Smart Sort** the primary button & Enter/⌘+Enter default in Brain Dump when Gemini is connected (with **Park raw** as a quiet secondary option) and added 1-tap **Smart Sort** directly onto items in *Waiting to sort* (auto-clearing the raw unsplit item after saving).
 - Fixed Review modal labels so tomorrow/future dates show **`Task · Tomorrow`** or **`Task · Mon, Dec 28`** instead of `Task · Today`, and hid the duplicate transcript quote box for typed text.

@@ -727,6 +727,16 @@ export default function App() {
     }
   };
 
+  const handleRenameRoom = async (oldName, newName) => {
+    try {
+      await api.renameRoom(oldName, newName);
+      await refresh();
+      pushToast(`Renamed room to "${newName}"`);
+    } catch (err) {
+      pushToast(err.message);
+    }
+  };
+
   const handleTestNotify = async (target, serviceOverride, appUrlOverride) => {
     try {
       const res = await api.testNotify(target, serviceOverride, appUrlOverride);
@@ -961,11 +971,13 @@ export default function App() {
         {tab === 'settings' && (
           <SettingsView
             settings={data.settings}
+            rooms={data.rooms || []}
             currentUser={data.current_user}
             pushSubscriptions={data.push_subscriptions || []}
             themeMode={themeMode}
             onChangeTheme={handleChangeTheme}
             onSaveSettings={handleSaveSettings}
+            onRenameRoom={handleRenameRoom}
             onTestNotify={handleTestNotify}
             onPreviewNotify={handlePreviewNotify}
             onClearSamples={handleClearSamples}
@@ -1043,6 +1055,7 @@ export default function App() {
       <ChoreModal
         open={choreModal.open}
         chore={choreModal.chore}
+        rooms={data.rooms || []}
         settings={data.settings}
         currentUser={data.current_user}
         onClose={() => setChoreModal({ open: false, chore: null })}

@@ -219,7 +219,13 @@ class SettingsPatch(BaseModel):
     gemini_api_key: str | None = None
     clear_gemini_api_key: bool = False
     gemini_model: str | None = None
+    rooms: list[str] | None = None
     theme: Literal["light", "dark", "auto"] | None = None
+
+
+class RoomRenameRequest(BaseModel):
+    old_name: str = Field(..., min_length=1, max_length=40)
+    new_name: str = Field(..., min_length=1, max_length=40)
 
 
 class NotifyNudgeRequest(BaseModel):
