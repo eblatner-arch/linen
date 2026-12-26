@@ -989,6 +989,8 @@ select:focus-visible {
   align-items: center;
   justify-content: center;
   padding: 20px;
+  overscroll-behavior: none;
+  touch-action: none;
   animation: fadeIn 150ms ease;
 }
 
@@ -1027,6 +1029,8 @@ select:focus-visible {
   gap: 12px;
   padding: 18px 22px 12px;
   border-bottom: 1px solid var(--hairline);
+  touch-action: none;
+  user-select: none;
 }
 
 .modal-title {
@@ -1040,6 +1044,10 @@ select:focus-visible {
 .modal-body {
   padding: 18px 22px;
   overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
   flex: 1;
   scrollbar-width: thin;
 }
@@ -1061,6 +1069,7 @@ select:focus-visible {
 /* ---------- Form Controls ---------- */
 .field {
   margin-bottom: 15px;
+  min-width: 0;
 }
 
 .field-label {
@@ -1106,10 +1115,25 @@ select:focus-visible {
   min-height: 74px;
 }
 
+input[type='date'].input {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  -webkit-appearance: none;
+  appearance: none;
+  min-height: 44px;
+}
+
 .field-row {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 12px;
+}
+
+.field-row > * {
+  min-width: 0;
 }
 
 /* ---------- Focus Timer Dial ---------- */
@@ -1339,7 +1363,9 @@ select:focus-visible {
   }
 
   .modal-sheet.has-mobile-top-actions .sheet-grab {
-    display: none;
+    display: block;
+    margin: 8px auto 0;
+    flex-shrink: 0;
   }
 
   .modal-sheet.has-mobile-top-actions .modal-head {
@@ -1347,7 +1373,7 @@ select:focus-visible {
     grid-template-columns: 1fr auto 1fr;
     align-items: center;
     gap: 8px;
-    padding: 13px 16px;
+    padding: 8px 16px 12px;
   }
 
   .modal-sheet.has-mobile-top-actions .modal-head-cancel {

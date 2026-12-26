@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.7.4
+- Fixed `<input type="date">` overflowing the modal width on iPhone (`appearance: none`, `width: 100%`, `min-width: 0`, `overflow-x: hidden`), eliminating sideways sliding inside forms.
+- Locked iOS background scroll completely while any modal sheet is open (`position: fixed` body lock + `overscroll-behavior: none` + `touch-action: none` backdrop).
+- Added a native iOS **swipe-down-to-cancel** gesture (with a subtle drag grabber bar) on mobile sheets, supporting both header swipes and pulling down when scrolled to the top.
+
 ## 1.7.3
 - **Native iOS form sheets:** Switched all mobile form modals (**Add to Linen**, **Edit task**, **Chore**, **New list**, **New routine**, and **Smart Sort Review**) to full-height iOS sheets with **`Cancel` · Title · Primary Action** in the top header bar — completely removing the bottom footer that was colliding with the iOS 26 Liquid Glass `AutoFill Contact` keyboard accessory bar.
 - Added dynamic keyboard-height bottom scroll padding inside `.modal-body` so even the lowest fields scroll smoothly above the keyboard.
