@@ -19,12 +19,11 @@ export function SheetModal({ open, onClose, title, children, footer, maxWidth })
     const vv = window.visualViewport;
     const syncViewport = () => {
       if (!vv) return;
+      const keyboardHeight = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
       setVp({
         height: Math.round(vv.height),
-        width: Math.round(vv.width),
-        offsetTop: Math.round(vv.offsetTop),
-        offsetLeft: Math.round(vv.offsetLeft),
-        keyboardOpen: window.innerHeight - vv.height > 120,
+        keyboardHeight,
+        keyboardOpen: keyboardHeight > 80,
       });
     };
     if (vv) {
@@ -48,24 +47,13 @@ export function SheetModal({ open, onClose, title, children, footer, maxWidth })
 
   const sheetStyle = {
     ...(maxWidth ? { maxWidth } : {}),
-    ...(vp?.keyboardOpen ? { maxHeight: `${Math.max(200, vp.height - 14)}px` } : {}),
+    ...(vp?.keyboardOpen ? { maxHeight: `${Math.max(220, vp.height - 16)}px` } : {}),
   };
 
   return (
     <div
       className={`modal-backdrop${vp?.keyboardOpen ? ' keyboard-open' : ''}`}
-      style={
-        vp
-          ? {
-              top: `${vp.offsetTop}px`,
-              left: `${vp.offsetLeft}px`,
-              width: `${vp.width}px`,
-              height: `${vp.height}px`,
-              right: 'auto',
-              bottom: 'auto',
-            }
-          : undefined
-      }
+      style={vp?.keyboardOpen ? { paddingBottom: `${vp.keyboardHeight}px` } : undefined}
       onMouseDown={(e) => e.target === e.currentTarget && onClose?.()}
     >
       <div

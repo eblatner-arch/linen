@@ -1,14 +1,12 @@
 const API_BASE = './api';
 const BOOTSTRAP_STORAGE_KEY = 'linen:bootstrap:v1';
 
-// In-memory cache + in-flight deduplication + epoch race guard (mirrors Sol's speed pattern)
-const _getCache = new Map();
+// In-flight deduplication + epoch race guard (mirrors Sol's speed pattern)
 const _inFlight = new Map();
 let _cacheEpoch = 0;
 
 export function clearApiCache() {
   _cacheEpoch += 1;
-  _getCache.clear();
   _inFlight.clear();
 }
 
@@ -68,11 +66,8 @@ async function request(path, options = {}) {
       }
       const data = await res.json();
       if (isGet) {
-        if (_cacheEpoch === reqEpoch) {
-          _getCache.set(path, data);
-          if (path === '/bootstrap') {
-            savePersistedBootstrap(data);
-          }
+        if (_cacheEpoch === reqEpoch && path === '/bootstrap') {
+          savePersistedBootstrap(data);
         }
       } else {
         clearApiCache();

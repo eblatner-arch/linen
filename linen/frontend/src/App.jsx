@@ -126,6 +126,7 @@ export default function App() {
 
   const refreshTimerRef = useRef(null);
   const toastIdRef = useRef(1);
+  const timerCompletedRef = useRef(false);
 
   const pushToast = useCallback((message, action = null) => {
     const id = toastIdRef.current++;
@@ -194,31 +195,54 @@ export default function App() {
 
     return () => {
       es?.close();
+      if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
       document.removeEventListener('visibilitychange', onVisible);
       window.removeEventListener('pageshow', onPageShow);
       navigator.serviceWorker?.removeEventListener?.('message', onSwMessage);
     };
   }, [scheduleRefresh]);
 
-  // Focus timer tick loop
+  // Focus timer tick loop (pure state updater — no side effects inside setTimer)
   useEffect(() => {
     if (!timer.running) return;
     const id = setInterval(() => {
       setTimer((prev) => {
         if (!prev.running) return prev;
         if (prev.remainingSeconds <= 1) {
-          if (prev.soundEnabled) playSoftChime();
-          if (prev.sessionId) {
-            api.finishFocus(prev.sessionId, { completed: true, ended: true }).then(() => scheduleRefresh()).catch(() => {});
-          }
-          pushToast(`Focus session complete — ${prev.label}`);
           return { ...prev, remainingSeconds: 0, running: false };
         }
         return { ...prev, remainingSeconds: prev.remainingSeconds - 1 };
       });
     }, 1000);
     return () => clearInterval(id);
-  }, [timer.running, pushToast, scheduleRefresh]);
+  }, [timer.running]);
+
+  // Focus timer completion side effects (runs strictly once per finished session)
+  useEffect(() => {
+    if (!timer.hasStarted || timer.running || timer.remainingSeconds !== 0) {
+      if (timer.remainingSeconds > 0) timerCompletedRef.current = false;
+      return;
+    }
+    if (timerCompletedRef.current) return;
+    timerCompletedRef.current = true;
+    if (timer.soundEnabled) playSoftChime();
+    if (timer.sessionId) {
+      api
+        .finishFocus(timer.sessionId, { completed: true, ended: true })
+        .then(() => scheduleRefresh())
+        .catch(() => {});
+    }
+    pushToast(`Focus session complete — ${timer.label}`);
+  }, [
+    timer.hasStarted,
+    timer.running,
+    timer.remainingSeconds,
+    timer.soundEnabled,
+    timer.sessionId,
+    timer.label,
+    pushToast,
+    scheduleRefresh,
+  ]);
 
   const handleChangeTheme = (mode) => {
     setThemeMode(mode);
@@ -628,6 +652,7 @@ export default function App() {
 
   // ---------- Focus Timer ----------
   const startTimerForTarget = (target, autoStart = true) => {
+    timerCompletedRef.current = false;
     const mins = target?.est_minutes ? Math.min(Math.max(5, target.est_minutes), 45) : 15;
     const isChore = target?.kind === 'chore';
     setTimer((prev) => ({
@@ -656,6 +681,7 @@ export default function App() {
   };
 
   const handleTimerStart = () => {
+    timerCompletedRef.current = false;
     const restarting = timer.remainingSeconds === 0;
     const nextRem = restarting ? timer.durationMinutes * 60 : timer.remainingSeconds;
     setTimer((prev) => ({

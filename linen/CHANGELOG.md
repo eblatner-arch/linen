@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.7.2
+- **Polished mobile Add to Linen modal:** No longer auto-opens the iOS keyboard on touch devices when tapping `+`; moved **Notes** below the core fields (`Place` / `Who` / `Due date` / `Energy` / `Repeat`); fixed the double pink focus outline on inputs; kept the backdrop full-screen so the underlying page never peeks through above the keyboard.
+- **Code-review hardening:**
+  - Replaced `str.startswith()` static path checks with `Path.is_relative_to()` in `main.py`.
+  - Logged unexpected errors in the notification scheduler loop and handoff alerts instead of swallowing silently.
+  - Moved Focus Timer completion side effects (`playSoftChime`, `api.finishFocus`, toast) out of the React state updater with a single-fire guard, and cleaned up `refreshTimerRef` on unmount.
+  - Removed dead `_getCache` Map in `api.js` and unused `playTickTap()` in `sound.js`.
+
 ## 1.7.1
 - Fixed duplicate repeating tasks created when unchecking/re-checking or editing a completed repeating task: Linen now tracks `spawned_task_id`, cleans up the spawned future copy when a task is unchecked, and guards against duplicate future occurrences.
 - Removed the Web Audio check-off tick sound (`playTickTap`) so checking off items never beeps through the iPhone media channel while on silent mode. (Focus Timer chimes remain optional inside the timer.)

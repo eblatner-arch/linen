@@ -53,6 +53,8 @@ export default function TaskInspector({
   const [nudgeMsg, setNudgeMsg] = useState('');
   const [listening, setListening] = useState(false);
   const voiceSupported = isVoiceSupported();
+  const isDesktopPointer =
+    typeof window !== 'undefined' && !window.matchMedia?.('(pointer: coarse)')?.matches;
 
   const primaryName = settings?.primary_member_name || 'Me';
   const partnerName = settings?.partner_member_name || 'Partner';
@@ -233,7 +235,7 @@ export default function TaskInspector({
             <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
               <input
                 className="input"
-                autoFocus={isCreate}
+                autoFocus={isCreate && isDesktopPointer}
                 placeholder={
                   isCreate && createKind === 'chore'
                     ? 'e.g., Wash throw blankets'
@@ -391,16 +393,6 @@ export default function TaskInspector({
             </>
           ) : (
             <>
-              <div className="field">
-                <label className="field-label">Notes</label>
-                <textarea
-                  className="textarea"
-                  placeholder="Tiny details, links, or the easiest first step"
-                  value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
-                />
-              </div>
-
               <div className="field-row">
                 <div className="field">
                   <label className="field-label">Place</label>
@@ -488,6 +480,17 @@ export default function TaskInspector({
                   <Heart size={14} fill={isEssential ? 'currentColor' : 'none'} />
                   {isEssential ? 'Essential' : 'Mark Essential'}
                 </button>
+              </div>
+
+              <div className="field">
+                <label className="field-label">Notes (optional)</label>
+                <textarea
+                  className="textarea"
+                  style={{ minHeight: 56 }}
+                  placeholder="Tiny details, links, or the easiest first step"
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                />
               </div>
             </>
           )}

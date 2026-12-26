@@ -1041,6 +1041,7 @@ select:focus-visible {
   padding: 18px 22px;
   overflow-y: auto;
   flex: 1;
+  scrollbar-width: thin;
 }
 
 .modal-foot {
@@ -1086,6 +1087,13 @@ select:focus-visible {
 .select:focus {
   border-color: var(--accent);
   background: var(--bg-surface);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.input:focus-visible,
+.textarea:focus-visible,
+.select:focus-visible {
+  outline: none;
 }
 
 .textarea {

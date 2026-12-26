@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import mimetypes
 from contextlib import asynccontextmanager
 from datetime import timedelta
@@ -95,6 +96,7 @@ from .services import (
 )
 
 broker = EventBroker()
+logger = logging.getLogger("linen")
 FRONTEND_DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
 
 
@@ -102,8 +104,8 @@ async def _notification_loop() -> None:
     while True:
         try:
             await run_scheduled_notifications_tick()
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Scheduled notification tick failed: %s", exc)
         await asyncio.sleep(30)
 
 
@@ -123,7 +125,7 @@ async def lifespan(_app: FastAPI):
             pass
 
 
-app = FastAPI(title="Linen — Daily Rhythm & Home", version="1.7.1", lifespan=lifespan)
+app = FastAPI(title="Linen — Daily Rhythm & Home", version="1.7.2", lifespan=lifespan)
 
 
 def _current_user(request: Request, settings: dict[str, str]) -> dict[str, Any]:
@@ -254,8 +256,8 @@ async def create_task(body: TaskCreate, request: Request) -> dict[str, Any]:
             "today",
             actor_member=_current_user(request, settings)["member"],
         )
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("Handoff notification failed: %s", exc)
     return created
 
 
@@ -412,8 +414,8 @@ async def update_task(task_id: int, body: TaskPatch, request: Request) -> dict[s
             "today",
             actor_member=_current_user(request, settings)["member"],
         )
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("Handoff notification failed: %s", exc)
     return updated
 
 
@@ -724,8 +726,8 @@ async def create_chore(body: ChoreCreate, request: Request) -> dict[str, Any]:
             "chores",
             actor_member=_current_user(request, settings)["member"],
         )
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("Handoff notification failed: %s", exc)
     return chore
 
 
@@ -813,8 +815,8 @@ async def update_chore(chore_id: int, body: ChorePatch, request: Request) -> dic
             "chores",
             actor_member=_current_user(request, settings)["member"],
         )
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("Handoff notification failed: %s", exc)
     return chore
 
 
@@ -1153,8 +1155,8 @@ async def add_list_item(list_id: int, body: ListItemCreate, request: Request) ->
             "lists",
             actor_member=_current_user(request, settings)["member"],
         )
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("Handoff notification failed: %s", exc)
     return row
 
 
@@ -1704,7 +1706,7 @@ def serve_asset(asset_path: str):
         raise HTTPException(status_code=404, detail="Frontend not built")
     candidate = (FRONTEND_DIST / "assets" / asset_path).resolve()
     assets_root = (FRONTEND_DIST / "assets").resolve()
-    if not str(candidate).startswith(str(assets_root)) or not candidate.is_file():
+    if not candidate.is_relative_to(assets_root) or not candidate.is_file():
         raise HTTPException(status_code=404, detail="Asset not found")
     media_type, _ = mimetypes.guess_type(str(candidate))
     return FileResponse(
@@ -1725,7 +1727,7 @@ def serve_spa(full_path: str):
     if full_path:
         candidate = (FRONTEND_DIST / full_path).resolve()
         dist_root = FRONTEND_DIST.resolve()
-        if str(candidate).startswith(str(dist_root)) and candidate.is_file():
+        if candidate.is_relative_to(dist_root) and candidate.is_file():
             cache_ctrl = (
                 "no-cache"
                 if candidate.name in {"index.html", "sw.js", "manifest.json"}
