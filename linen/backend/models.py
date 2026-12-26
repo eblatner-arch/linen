@@ -198,3 +198,20 @@ class NotifyTestRequest(BaseModel):
 class NotifyPreviewRequest(BaseModel):
     kind: Literal["morning", "evening"]
     send: bool = True
+
+
+class PushKeys(BaseModel):
+    p256dh: str = Field(..., min_length=10, max_length=256)
+    auth: str = Field(..., min_length=8, max_length=128)
+
+
+class PushSubscribeRequest(BaseModel):
+    member: Literal["primary", "partner"] = "primary"
+    device_label: str = Field(default="", max_length=80)
+    endpoint: str = Field(..., min_length=10, max_length=1024)
+    keys: PushKeys
+
+
+class PushTestRequest(BaseModel):
+    subscription_id: int | None = None
+    member: Literal["primary", "partner"] | None = None

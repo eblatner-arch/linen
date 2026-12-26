@@ -1,16 +1,25 @@
-import React, { useEffect, useState } from 'react';
-import { Bell, Download, Send, Trash2 } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Bell, BellOff, Download, Send, Smartphone, Trash2 } from 'lucide-react';
 import { api } from '../api.js';
+import {
+  getCurrentSubscription,
+  getPushEnvironment,
+  subscribeThisDevice,
+  unsubscribeThisDevice,
+} from '../push.js';
 import { ConfirmModal } from '../components/SheetModal.jsx';
 
 export default function SettingsView({
   settings,
+  pushSubscriptions = [],
   themeMode,
   onChangeTheme,
   onSaveSettings,
   onTestNotify,
   onPreviewNotify,
   onClearSamples,
+  onRefresh,
+  onToast,
 }) {
   const [primaryName, setPrimaryName] = useState(settings?.primary_member_name || 'Me');
   const [partnerName, setPartnerName] = useState(settings?.partner_member_name || 'Partner');
@@ -32,6 +41,27 @@ export default function SettingsView({
 
   const [previewInfo, setPreviewInfo] = useState({});
   const [confirmClear, setConfirmClear] = useState(false);
+
+  // Direct PWA Web Push state
+  const pushEnv = useMemo(() => getPushEnvironment(), []);
+  const [deviceEndpoint, setDeviceEndpoint] = useState(null);
+  const [enrollMember, setEnrollMember] = useState('primary');
+  const [pushBusy, setPushBusy] = useState(false);
+
+  useEffect(() => {
+    getCurrentSubscription().then((sub) => {
+      setDeviceEndpoint(sub?.endpoint || null);
+    });
+  }, [pushSubscriptions.length]);
+
+  const currentSubRow = useMemo(
+    () => (deviceEndpoint ? pushSubscriptions.find((s) => s.endpoint === deviceEndpoint) || null : null),
+    [deviceEndpoint, pushSubscriptions]
+  );
+
+  useEffect(() => {
+    if (currentSubRow) setEnrollMember(currentSubRow.member);
+  }, [currentSubRow]);
 
   useEffect(() => {
     setPrimaryName(settings?.primary_member_name || 'Me');
@@ -82,6 +112,56 @@ export default function SettingsView({
     }
   };
 
+  const handleEnablePush = async (memberOverride) => {
+    setPushBusy(true);
+    try {
+      const subRow = await subscribeThisDevice({ member: memberOverride || enrollMember });
+      setDeviceEndpoint(subRow.endpoint);
+      await onRefresh?.();
+      onToast?.('Direct PWA notifications enabled on this device');
+    } catch (err) {
+      onToast?.(err.message || 'Could not enable notifications');
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const handleDisableThisDevice = async () => {
+    setPushBusy(true);
+    try {
+      await unsubscribeThisDevice(currentSubRow?.id);
+      setDeviceEndpoint(null);
+      await onRefresh?.();
+      onToast?.('Disabled on this device');
+    } catch (err) {
+      onToast?.(err.message);
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const handleTestSub = async (subId) => {
+    try {
+      const res = await api.testPush({ subscription_id: subId });
+      const first = res.results?.[0];
+      onToast?.(first?.sent ? 'Sent test push — check your screen!' : first?.detail || 'Push failed');
+      if (first?.expired) onRefresh?.();
+    } catch (err) {
+      onToast?.(err.message);
+    }
+  };
+
+  const handleRemoveSub = async (subId) => {
+    try {
+      await api.deletePushSubscription(subId);
+      if (currentSubRow?.id === subId) setDeviceEndpoint(null);
+      await onRefresh?.();
+      onToast?.('Device removed');
+    } catch (err) {
+      onToast?.(err.message);
+    }
+  };
+
   return (
     <div>
       <div className="view-header">
@@ -89,7 +169,7 @@ export default function SettingsView({
           <div className="view-eyebrow">Preferences</div>
           <h1 className="view-title">Settings</h1>
           <p className="view-whisper">
-            Personalize names, appearance, and gentle Home Assistant reminders.
+            Personalize names, direct PWA alerts, and gentle reminders.
           </p>
         </div>
       </div>
@@ -100,93 +180,147 @@ export default function SettingsView({
             <h2 className="card-title">Household &amp; Notifications</h2>
           </div>
           <div className="card-body">
+            {/* Direct PWA Web Push (Opens Standalone App Directly) */}
+            <div className="notify-section-label" style={{ marginTop: 0 }}>
+              Direct PWA Notifications (Opens Linen Directly)
+            </div>
+            <div className="notify-rule">
+              <div className="notify-rule-head" style={{ flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                  <Smartphone size={18} color={currentSubRow ? 'var(--sage)' : 'var(--accent)'} />
+                  <div>
+                    <div className="notify-rule-title">
+                      {currentSubRow
+                        ? `Enabled on this device (${currentSubRow.device_label})`
+                        : 'Enable on this phone or browser'}
+                    </div>
+                    <div className="notify-rule-desc">
+                      {pushEnv.isIOS && !pushEnv.isStandalone
+                        ? 'On iPhone, tap Share → Add to Home Screen first, then open Linen from your Home Screen to turn on direct notifications.'
+                        : pushEnv.permission === 'denied'
+                          ? 'Notifications are blocked. Allow them in iOS Settings → Notifications → Linen, then return here.'
+                          : !pushEnv.supported
+                            ? 'This browser does not support Web Push notifications.'
+                            : 'Tapping a reminder opens the standalone Linen app directly to the right tab.'}
+                    </div>
+                  </div>
+                </div>
+                {currentSubRow && <span className="chip sage">Active</span>}
+              </div>
+
+              {pushEnv.supported && pushEnv.permission !== 'denied' && (
+                <div className="notify-rule-controls">
+                  <div className="segmented">
+                    <button
+                      type="button"
+                      className={`seg-btn ${enrollMember === 'primary' ? 'active' : ''}`}
+                      style={{ padding: '4px 12px', fontSize: 12.5 }}
+                      onClick={() => {
+                        setEnrollMember('primary');
+                        if (currentSubRow && currentSubRow.member !== 'primary') {
+                          handleEnablePush('primary');
+                        }
+                      }}
+                    >
+                      For {primaryName}
+                    </button>
+                    <button
+                      type="button"
+                      className={`seg-btn ${enrollMember === 'partner' ? 'active' : ''}`}
+                      style={{ padding: '4px 12px', fontSize: 12.5 }}
+                      onClick={() => {
+                        setEnrollMember('partner');
+                        if (currentSubRow && currentSubRow.member !== 'partner') {
+                          handleEnablePush('partner');
+                        }
+                      }}
+                    >
+                      For {partnerName}
+                    </button>
+                  </div>
+
+                  <div style={{ display: 'flex', gap: 8, marginLeft: 'auto', flexWrap: 'wrap' }}>
+                    {currentSubRow ? (
+                      <>
+                        <button
+                          type="button"
+                          className="btn btn-soft btn-sm"
+                          onClick={() => handleTestSub(currentSubRow.id)}
+                        >
+                          <Bell size={13} /> Test Push
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-danger-soft btn-sm"
+                          disabled={pushBusy}
+                          onClick={handleDisableThisDevice}
+                        >
+                          <BellOff size={13} /> Turn Off
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        disabled={pushBusy}
+                        onClick={() => handleEnablePush(enrollMember)}
+                      >
+                        <Bell size={13} /> {pushBusy ? 'Enabling…' : 'Enable on this device'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {pushSubscriptions.length > 0 && (
+                <div style={{ marginTop: 12, borderTop: '1px solid var(--hairline)', paddingTop: 10 }}>
+                  <div className="field-label" style={{ marginBottom: 6 }}>
+                    Registered devices ({pushSubscriptions.length})
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {pushSubscriptions.map((sub) => (
+                      <div
+                        key={sub.id}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 8,
+                          fontSize: 13,
+                        }}
+                      >
+                        <span>
+                          <strong>{sub.device_label || 'Device'}</strong>{' '}
+                          <span className="chip" style={{ marginLeft: 4 }}>
+                            {sub.member === 'partner' ? partnerName : primaryName}
+                          </span>
+                        </span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-soft"
+                            onClick={() => handleTestSub(sub.id)}
+                          >
+                            Test
+                          </button>
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            style={{ width: 28, height: 28, color: 'var(--clay)' }}
+                            onClick={() => handleRemoveSub(sub.id)}
+                            aria-label="Remove device"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
             <form onSubmit={handleSave}>
-              <div className="field-row">
-                <div className="field">
-                  <label className="field-label">Primary name</label>
-                  <input
-                    className="input"
-                    value={primaryName}
-                    onChange={(e) => setPrimaryName(e.target.value)}
-                  />
-                </div>
-                <div className="field">
-                  <label className="field-label">Partner name</label>
-                  <input
-                    className="input"
-                    value={partnerName}
-                    onChange={(e) => setPartnerName(e.target.value)}
-                  />
-                </div>
-              </div>
-
-              <div className="field-row">
-                <div className="field">
-                  <label className="field-label">Timezone</label>
-                  <input
-                    className="input"
-                    value={timezone}
-                    onChange={(e) => setTimezone(e.target.value)}
-                    placeholder="America/New_York"
-                  />
-                </div>
-                <div className="field">
-                  <label className="field-label">Tap-to-open link</label>
-                  <input
-                    className="input"
-                    value={appUrl}
-                    onChange={(e) => setAppUrl(e.target.value)}
-                    placeholder="https://tasks.eblatner.com or /6bd7b11a_linen"
-                  />
-                </div>
-              </div>
-              <p className="card-meta" style={{ margin: '-8px 0 14px', lineHeight: 1.45 }}>
-                On iPhone, an <code style={{ fontSize: 11.5 }}>https://</code> URL opens in Safari; an HA sidebar path like{' '}
-                <code style={{ fontSize: 11.5 }}>/6bd7b11a_linen</code> opens inside the Home Assistant app.
-              </p>
-
-              <div className="notify-section-label">Home Assistant Mobile Services</div>
-              <div className="field-row">
-                <div className="field">
-                  <label className="field-label">{primaryName} notify service</label>
-                  <div style={{ display: 'flex', gap: 8 }}>
-                    <input
-                      className="input"
-                      placeholder="mobile_app_..."
-                      value={primaryNotify}
-                      onChange={(e) => setPrimaryNotify(e.target.value)}
-                    />
-                    <button
-                      type="button"
-                      className="btn btn-soft btn-sm"
-                      onClick={() => onTestNotify('primary', primaryNotify.trim(), appUrl.trim())}
-                      title="Send test notification"
-                    >
-                      <Bell size={14} /> Test
-                    </button>
-                  </div>
-                </div>
-                <div className="field">
-                  <label className="field-label">{partnerName} notify service</label>
-                  <div style={{ display: 'flex', gap: 8 }}>
-                    <input
-                      className="input"
-                      placeholder="mobile_app_..."
-                      value={partnerNotify}
-                      onChange={(e) => setPartnerNotify(e.target.value)}
-                    />
-                    <button
-                      type="button"
-                      className="btn btn-soft btn-sm"
-                      onClick={() => onTestNotify('partner', partnerNotify.trim(), appUrl.trim())}
-                      title="Send test notification"
-                    >
-                      <Bell size={14} /> Test
-                    </button>
-                  </div>
-                </div>
-              </div>
-
               <div className="notify-section-label">Scheduled Gentle Reminders</div>
 
               {/* Morning Check-In */}
@@ -294,7 +428,6 @@ export default function SettingsView({
               </div>
 
               <div className="notify-section-label">Household Handoff Alerts</div>
-
               <div className="notify-rule">
                 <div className="notify-rule-head">
                   <div>
@@ -330,7 +463,89 @@ export default function SettingsView({
                 )}
               </div>
 
-              <div style={{ marginTop: 14 }}>
+              <div className="notify-section-label">Household Names &amp; Optional HA Fallback</div>
+              <div className="field-row">
+                <div className="field">
+                  <label className="field-label">Primary name</label>
+                  <input
+                    className="input"
+                    value={primaryName}
+                    onChange={(e) => setPrimaryName(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label className="field-label">Partner name</label>
+                  <input
+                    className="input"
+                    value={partnerName}
+                    onChange={(e) => setPartnerName(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div className="field-row">
+                <div className="field">
+                  <label className="field-label">Timezone</label>
+                  <input
+                    className="input"
+                    value={timezone}
+                    onChange={(e) => setTimezone(e.target.value)}
+                    placeholder="America/New_York"
+                  />
+                </div>
+                <div className="field">
+                  <label className="field-label">HA tap-to-open link (optional)</label>
+                  <input
+                    className="input"
+                    value={appUrl}
+                    onChange={(e) => setAppUrl(e.target.value)}
+                    placeholder="https://tasks.eblatner.com"
+                  />
+                </div>
+              </div>
+
+              <div className="field-row">
+                <div className="field">
+                  <label className="field-label">{primaryName} HA notify (optional)</label>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <input
+                      className="input"
+                      placeholder="mobile_app_..."
+                      value={primaryNotify}
+                      onChange={(e) => setPrimaryNotify(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-soft btn-sm"
+                      onClick={() => onTestNotify('primary', primaryNotify.trim(), appUrl.trim())}
+                      title="Test HA notification"
+                    >
+                      <Bell size={14} /> Test
+                    </button>
+                  </div>
+                </div>
+                <div className="field">
+                  <label className="field-label">{partnerName} HA notify (optional)</label>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <input
+                      className="input"
+                      placeholder="mobile_app_..."
+                      value={partnerNotify}
+                      onChange={(e) => setPartnerNotify(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-soft btn-sm"
+                      onClick={() => onTestNotify('partner', partnerNotify.trim(), appUrl.trim())}
+                      title="Test HA notification"
+                    >
+                      <Bell size={14} /> Test
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div style={{ marginTop: 8 }}>
                 <button type="submit" className="btn btn-primary">
                   Save preferences
                 </button>

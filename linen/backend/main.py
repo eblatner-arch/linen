@@ -31,6 +31,8 @@ from .models import (
     NotifyPreviewRequest,
     NotifyTestRequest,
     PromoteChoreRequest,
+    PushSubscribeRequest,
+    PushTestRequest,
     RoutineCreate,
     RoutinePatch,
     RoutineStepCreate,
@@ -51,19 +53,25 @@ from .services import (
     day_key_for_routine,
     dispatch_to_target,
     enrich_chore,
+    ensure_vapid_keys,
     fetch_chores,
     fetch_lists,
+    fetch_push_subscriptions,
     fetch_routines,
     fetch_tasks,
     fetch_today_focus_minutes,
     get_settings_dict,
+    get_vapid_subject,
     local_now,
     local_today,
     maybe_send_handoff,
     parse_hhmm,
     pick_one_suggestion,
     run_scheduled_notifications_tick,
+    sanitize_settings_for_client,
     send_ha_notification,
+    send_web_push_subscription,
+    send_web_push_to_member,
 )
 
 broker = EventBroker()
@@ -82,6 +90,8 @@ async def _notification_loop() -> None:
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     init_db()
+    with get_conn() as conn:
+        ensure_vapid_keys(conn)
     task = asyncio.create_task(_notification_loop())
     try:
         yield
@@ -93,7 +103,7 @@ async def lifespan(_app: FastAPI):
             pass
 
 
-app = FastAPI(title="Linen — Daily Rhythm & Home", version="1.1.0", lifespan=lifespan)
+app = FastAPI(title="Linen — Daily Rhythm & Home", version="1.2.0", lifespan=lifespan)
 
 
 def _tz(conn) -> str:
@@ -998,7 +1008,7 @@ def focus_today() -> dict[str, Any]:
 @app.get("/api/settings")
 def get_settings() -> dict[str, str]:
     with get_conn() as conn:
-        return get_settings_dict(conn)
+        return sanitize_settings_for_client(get_settings_dict(conn))
 
 
 @app.patch("/api/settings")
@@ -1025,18 +1035,101 @@ async def patch_settings(body: SettingsPatch) -> dict[str, str]:
                 "INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                 (k, val),
             )
-        updated = get_settings_dict(conn)
+        updated = sanitize_settings_for_client(get_settings_dict(conn))
     await _emit("settings")
     return updated
+
+
+@app.get("/api/push/public-key")
+def push_public_key() -> dict[str, str]:
+    with get_conn() as conn:
+        _priv, pub = ensure_vapid_keys(conn)
+        return {"public_key": pub}
+
+
+@app.get("/api/push/subscriptions")
+def push_list_subscriptions() -> list[dict[str, Any]]:
+    with get_conn() as conn:
+        return fetch_push_subscriptions(conn)
+
+
+@app.post("/api/push/subscribe")
+async def push_subscribe(body: PushSubscribeRequest) -> dict[str, Any]:
+    with get_conn() as conn:
+        tz_name = _tz(conn)
+        now_iso = local_now(tz_name).isoformat(timespec="seconds")
+        label = body.device_label.strip() or "Device"
+        conn.execute(
+            """INSERT INTO push_subscriptions(member, device_label, endpoint, p256dh, auth, created_at, last_used_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(endpoint) DO UPDATE SET
+                   member = excluded.member,
+                   device_label = excluded.device_label,
+                   p256dh = excluded.p256dh,
+                   auth = excluded.auth,
+                   last_used_at = excluded.last_used_at""",
+            (body.member, label, body.endpoint.strip(), body.keys.p256dh, body.keys.auth, now_iso, now_iso),
+        )
+        row = dict(
+            conn.execute(
+                """SELECT id, member, device_label, endpoint, created_at, last_used_at
+                   FROM push_subscriptions WHERE endpoint = ?""",
+                (body.endpoint.strip(),),
+            ).fetchone()
+        )
+    await _emit("settings")
+    return row
+
+
+@app.delete("/api/push/subscriptions/{sub_id}")
+async def push_delete_subscription(sub_id: int) -> dict[str, Any]:
+    with get_conn() as conn:
+        cur = conn.execute("DELETE FROM push_subscriptions WHERE id = ?", (sub_id,))
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Subscription not found")
+    await _emit("settings")
+    return {"deleted": True, "id": sub_id}
+
+
+@app.post("/api/push/test")
+async def push_test(body: PushTestRequest) -> dict[str, Any]:
+    title = "Linen"
+    message = "Direct PWA notifications are active — tap to open Today."
+    if body.subscription_id is not None:
+        with get_conn() as conn:
+            row = conn.execute("SELECT * FROM push_subscriptions WHERE id = ?", (body.subscription_id,)).fetchone()
+            if not row:
+                raise HTTPException(status_code=404, detail="Subscription not found")
+            priv_pem, _pub = ensure_vapid_keys(conn)
+            subject = get_vapid_subject(get_settings_dict(conn))
+            sub = dict(row)
+        res = await send_web_push_subscription(
+            sub, title, message, tab="today", tag="linen-push-test", vapid_private_key=priv_pem, vapid_subject=subject
+        )
+        if res.get("expired"):
+            with get_conn() as conn:
+                conn.execute("DELETE FROM push_subscriptions WHERE id = ?", (body.subscription_id,))
+        return {"results": [{"channel": "pwa", "target": sub["member"], "subscription_id": sub["id"], **res}]}
+
+    member = body.member or "primary"
+    results = await send_web_push_to_member(member, title, message, tab="today", tag="linen-push-test")
+    if not results:
+        return {"results": [{"channel": "pwa", "target": member, "sent": False, "detail": "No subscribed PWA devices for this person."}]}
+    return {"results": results}
 
 
 @app.post("/api/notify/nudge")
 async def notify_nudge(body: NotifyNudgeRequest) -> dict[str, Any]:
     with get_conn() as conn:
         s = get_settings_dict(conn)
-    key = "partner_notify_service" if body.target == "partner" else "primary_notify_service"
-    url = build_notification_url(s.get("notify_app_url", ""), body.tab or "today")
-    return await send_ha_notification(s.get(key, ""), body.title, body.message, url=url, tag="linen-nudge")
+    results = await dispatch_to_target(
+        s, body.target, body.title, body.message, tab=body.tab or "today", tag="linen-nudge"
+    )
+    sent = any(r.get("sent") for r in results)
+    detail = next((r.get("detail") for r in results if r.get("sent")), None) or (
+        results[0].get("detail") if results else "No delivery channel configured."
+    )
+    return {"sent": sent, "detail": detail, "results": results}
 
 
 @app.post("/api/notify/test")

@@ -161,7 +161,7 @@ export default function App() {
     return () => mq.removeEventListener?.('change', onChange);
   }, [themeMode]);
 
-  // SSE live sync + iOS PWA wake-up refresh
+  // SSE live sync + iOS PWA wake-up refresh + notification click navigation
   useEffect(() => {
     let es = null;
     try {
@@ -177,13 +177,21 @@ export default function App() {
     const onPageShow = (e) => {
       if (e.persisted) scheduleRefresh();
     };
+    const onSwMessage = (event) => {
+      const msg = event.data;
+      if (msg && msg.type === 'LINEN_NAVIGATE' && VALID_TABS.has(msg.tab)) {
+        setTab(msg.tab);
+      }
+    };
     document.addEventListener('visibilitychange', onVisible);
     window.addEventListener('pageshow', onPageShow);
+    navigator.serviceWorker?.addEventListener?.('message', onSwMessage);
 
     return () => {
       es?.close();
       document.removeEventListener('visibilitychange', onVisible);
       window.removeEventListener('pageshow', onPageShow);
+      navigator.serviceWorker?.removeEventListener?.('message', onSwMessage);
     };
   }, [scheduleRefresh]);
 
@@ -835,12 +843,15 @@ export default function App() {
         {tab === 'settings' && (
           <SettingsView
             settings={data.settings}
+            pushSubscriptions={data.push_subscriptions || []}
             themeMode={themeMode}
             onChangeTheme={handleChangeTheme}
             onSaveSettings={handleSaveSettings}
             onTestNotify={handleTestNotify}
             onPreviewNotify={handlePreviewNotify}
             onClearSamples={handleClearSamples}
+            onRefresh={refresh}
+            onToast={pushToast}
           />
         )}
       </main>

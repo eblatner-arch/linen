@@ -1,4 +1,4 @@
-const CACHE_NAME = 'linen-assets-v1';
+const CACHE_NAME = 'linen-assets-v2';
 
 self.addEventListener('install', () => {
   self.skipWaiting();
@@ -75,5 +75,60 @@ self.addEventListener('fetch', (event) => {
         return res;
       })
       .catch(() => caches.match(req))
+  );
+});
+
+// ---------- Native Web Push (iOS 16.4+ Standalone PWA & Desktop) ----------
+self.addEventListener('push', (event) => {
+  let payload = {
+    title: 'Linen',
+    body: 'You have a gentle reminder.',
+    tab: 'today',
+    tag: 'linen',
+    url: './?tab=today',
+  };
+  try {
+    if (event.data) {
+      payload = { ...payload, ...event.data.json() };
+    }
+  } catch {
+    if (event.data) payload.body = event.data.text();
+  }
+
+  const tab = payload.tab || 'today';
+  event.waitUntil(
+    self.registration.showNotification(payload.title || 'Linen', {
+      body: payload.body || '',
+      icon: './icon-192.png?v=1',
+      badge: './icon-192.png?v=1',
+      tag: payload.tag || 'linen',
+      renotify: true,
+      data: {
+        tab,
+        url: payload.url || `./?tab=${tab}`,
+      },
+    })
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const data = event.notification.data || {};
+  const tab = data.tab || 'today';
+  const targetUrl = new URL(`./?tab=${encodeURIComponent(tab)}`, self.registration.scope).href;
+
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {
+      for (const client of windowClients) {
+        if (client.url.startsWith(self.registration.scope) && 'focus' in client) {
+          client.postMessage({ type: 'LINEN_NAVIGATE', tab });
+          return client.focus();
+        }
+      }
+      if (self.clients.openWindow) {
+        return self.clients.openWindow(targetUrl);
+      }
+      return undefined;
+    })
   );
 });

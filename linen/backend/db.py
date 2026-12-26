@@ -126,6 +126,17 @@ CREATE TABLE IF NOT EXISTS focus_sessions (
     ended_at TEXT
 );
 
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    member TEXT NOT NULL DEFAULT 'primary' CHECK(member IN ('primary','partner')),
+    device_label TEXT NOT NULL DEFAULT '',
+    endpoint TEXT NOT NULL UNIQUE,
+    p256dh TEXT NOT NULL,
+    auth TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    last_used_at TEXT
+);
+
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status, sort_order);
 CREATE INDEX IF NOT EXISTS idx_subtasks_task ON subtasks(task_id, sort_order);
 CREATE INDEX IF NOT EXISTS idx_chores_active ON chores(is_active, room);
@@ -133,6 +144,7 @@ CREATE INDEX IF NOT EXISTS idx_chore_logs_chore ON chore_logs(chore_id, complete
 CREATE INDEX IF NOT EXISTS idx_routine_steps_routine ON routine_steps(routine_id, sort_order);
 CREATE INDEX IF NOT EXISTS idx_list_items_list ON list_items(list_id, is_checked, sort_order);
 CREATE INDEX IF NOT EXISTS idx_focus_sessions_started ON focus_sessions(started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_push_subs_member ON push_subscriptions(member);
 """
 
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.0
+- Added native **PWA Web Push notifications (VAPID)** for iOS 16.4+ Home Screen PWAs and desktop browsers so tapping any reminder, handoff, or nudge launches Linen directly to the matching tab.
+- Auto-generates and stores a P-256 VAPID keypair in SQLite (private key never exposed to client or exports).
+- Added **Direct PWA Notifications** enrollment panel and registered devices list in Settings (with per-device test & remove buttons).
+- Unified notification dispatcher sends to subscribed PWA devices and/or optional Home Assistant `notify.*` services, automatically pruning expired `404`/`410` subscriptions.
+
 ## 1.1.0
 - Added customizable **Morning Check-In** and **Evening Wind-Down** scheduled reminders (toggle, local time picker, target recipient `Me` / `Partner` / `Both`, and live **Preview & Send** button).
 - Added **Household Handoff Alerts** for task/chore assignments and optional shared list additions.

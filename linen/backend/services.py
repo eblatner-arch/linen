@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import random
 import sqlite3
@@ -10,6 +11,8 @@ from datetime import date, datetime, timedelta
 from typing import Any
 
 import httpx
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec
 
 from .config import get_supervisor_token, get_tz
 
@@ -315,7 +318,8 @@ def build_bootstrap(conn: sqlite3.Connection) -> dict[str, Any]:
     ready_chores = [c for c in chores if c["freshness_state"] == "ready"]
 
     return {
-        "settings": settings,
+        "settings": sanitize_settings_for_client(settings),
+        "push_subscriptions": fetch_push_subscriptions(conn),
         "today": today_str,
         "server_time": now.isoformat(timespec="seconds"),
         "hour": now.hour,
@@ -519,6 +523,171 @@ async def send_ha_notification(
         return {"sent": False, "detail": f"Could not reach HA notify service: {exc}"}
 
 
+def sanitize_settings_for_client(settings: dict[str, str]) -> dict[str, str]:
+    return {k: v for k, v in settings.items() if not k.startswith("vapid_private")}
+
+
+def ensure_vapid_keys(conn: sqlite3.Connection) -> tuple[str, str]:
+    priv_row = conn.execute("SELECT value FROM settings WHERE key = 'vapid_private_key'").fetchone()
+    pub_row = conn.execute("SELECT value FROM settings WHERE key = 'vapid_public_key'").fetchone()
+    if priv_row and pub_row and priv_row["value"] and pub_row["value"]:
+        return priv_row["value"], pub_row["value"]
+
+    private_key = ec.generate_private_key(ec.SECP256R1())
+    private_pem = private_key.private_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PrivateFormat.PKCS8,
+        encryption_algorithm=serialization.NoEncryption(),
+    ).decode("ascii")
+    raw_public = private_key.public_key().public_bytes(
+        encoding=serialization.Encoding.X962,
+        format=serialization.PublicFormat.UncompressedPoint,
+    )
+    public_b64 = base64.urlsafe_b64encode(raw_public).rstrip(b"=").decode("ascii")
+
+    conn.execute(
+        "INSERT INTO settings(key, value) VALUES ('vapid_private_key', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (private_pem,),
+    )
+    conn.execute(
+        "INSERT INTO settings(key, value) VALUES ('vapid_public_key', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (public_b64,),
+    )
+    return private_pem, public_b64
+
+
+def get_vapid_subject(settings: dict[str, str]) -> str:
+    app_url = (settings.get("notify_app_url") or "").strip().rstrip("/")
+    if app_url.startswith("https://"):
+        parts = app_url.split("/")
+        if len(parts) >= 3 and parts[2]:
+            return f"https://{parts[2]}"
+    return "mailto:linen-notifications@example.com"
+
+
+def fetch_push_subscriptions(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    rows = conn.execute(
+        """SELECT id, member, device_label, endpoint, created_at, last_used_at
+           FROM push_subscriptions
+           ORDER BY member ASC, id DESC"""
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def _call_pywebpush(subscription_info: dict[str, Any], data: str, private_key_pem: str, subject: str) -> None:
+    from py_vapid import Vapid
+    from pywebpush import webpush
+
+    vapid = Vapid.from_pem(private_key_pem.encode("ascii"))
+    webpush(
+        subscription_info=subscription_info,
+        data=data,
+        vapid_private_key=vapid,
+        vapid_claims={"sub": subject},
+        ttl=3600,
+    )
+
+
+async def send_web_push_subscription(
+    sub_row: dict[str, Any],
+    title: str,
+    message: str,
+    tab: str | None = "today",
+    tag: str | None = None,
+    vapid_private_key: str = "",
+    vapid_subject: str = "mailto:linen-notifications@example.com",
+    webpush_fn=None,
+) -> dict[str, Any]:
+    clean_tab = tab or "today"
+    payload = json.dumps(
+        {
+            "title": title,
+            "body": message,
+            "tab": clean_tab,
+            "tag": tag or "linen",
+            "url": f"./?tab={clean_tab}",
+        }
+    )
+    sub_info = {
+        "endpoint": sub_row["endpoint"],
+        "keys": {"p256dh": sub_row["p256dh"], "auth": sub_row["auth"]},
+    }
+    try:
+        if webpush_fn is not None:
+            res = webpush_fn(sub_info, payload, vapid_private_key, vapid_subject)
+            if asyncio.iscoroutine(res):
+                await res
+        else:
+            await asyncio.to_thread(_call_pywebpush, sub_info, payload, vapid_private_key, vapid_subject)
+        return {"sent": True, "detail": f"Sent to {sub_row.get('device_label') or 'device'}"}
+    except Exception as exc:
+        status = getattr(getattr(exc, "response", None), "status_code", None)
+        if status in (404, 410):
+            return {"sent": False, "expired": True, "detail": "Subscription expired and was removed."}
+        return {"sent": False, "detail": f"Web Push failed: {exc}"}
+
+
+async def send_web_push_to_member(
+    member: str,
+    title: str,
+    message: str,
+    tab: str | None = "today",
+    tag: str | None = None,
+    webpush_fn=None,
+) -> list[dict[str, Any]]:
+    from .db import get_conn
+
+    with get_conn() as conn:
+        settings = get_settings_dict(conn)
+        tz_name = settings.get("timezone") or "America/New_York"
+        rows = conn.execute(
+            "SELECT * FROM push_subscriptions WHERE member = ?",
+            (member,),
+        ).fetchall()
+        if not rows:
+            return []
+        priv_pem, _pub_b64 = ensure_vapid_keys(conn)
+        subject = get_vapid_subject(settings)
+        subs = [dict(r) for r in rows]
+
+    results: list[dict[str, Any]] = []
+    expired_ids: list[int] = []
+    used_ids: list[int] = []
+    for sub in subs:
+        res = await send_web_push_subscription(
+            sub,
+            title,
+            message,
+            tab=tab,
+            tag=tag,
+            vapid_private_key=priv_pem,
+            vapid_subject=subject,
+            webpush_fn=webpush_fn,
+        )
+        results.append(
+            {
+                "channel": "pwa",
+                "target": member,
+                "subscription_id": sub["id"],
+                "device_label": sub.get("device_label") or "",
+                **res,
+            }
+        )
+        if res.get("expired"):
+            expired_ids.append(sub["id"])
+        elif res.get("sent"):
+            used_ids.append(sub["id"])
+
+    if expired_ids or used_ids:
+        now_iso = local_now(tz_name).isoformat(timespec="seconds")
+        with get_conn() as conn:
+            for sid in expired_ids:
+                conn.execute("DELETE FROM push_subscriptions WHERE id = ?", (sid,))
+            for sid in used_ids:
+                conn.execute("UPDATE push_subscriptions SET last_used_at = ? WHERE id = ?", (now_iso, sid))
+    return results
+
+
 async def dispatch_to_target(
     settings: dict[str, str],
     target: str,
@@ -527,19 +696,37 @@ async def dispatch_to_target(
     tab: str | None = "today",
     tag: str | None = None,
     dispatcher=None,
+    webpush_fn=None,
 ) -> list[dict[str, Any]]:
     send_fn = dispatcher or send_ha_notification
     url = build_notification_url(settings.get("notify_app_url", ""), tab)
     targets = ["primary", "partner"] if target == "both" else [target]
     results: list[dict[str, Any]] = []
     for who in targets:
+        push_results = await send_web_push_to_member(
+            who,
+            title,
+            message,
+            tab=tab,
+            tag=tag,
+            webpush_fn=webpush_fn,
+        )
+        results.extend(push_results)
+
         key = "partner_notify_service" if who == "partner" else "primary_notify_service"
         svc = (settings.get(key) or "").strip()
-        if not svc:
-            results.append({"target": who, "sent": False, "detail": f"No notify service set for {who}."})
-            continue
-        res = await send_fn(svc, title, message, url=url, tag=tag)
-        results.append({"target": who, **res})
+        if svc:
+            res = await send_fn(svc, title, message, url=url, tag=tag)
+            results.append({"channel": "ha", "target": who, **res})
+        elif not push_results:
+            results.append(
+                {
+                    "channel": "none",
+                    "target": who,
+                    "sent": False,
+                    "detail": f"No PWA device or HA notify service set for {who}.",
+                }
+            )
     return results
 
 

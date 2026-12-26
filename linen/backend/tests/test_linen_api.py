@@ -349,3 +349,87 @@ def test_notification_settings_preview_scheduler_and_handoff(client):
     asyncio.run(maybe_send_handoff(s, "Groceries", "Berries", "shared", None, True, "lists", fake_dispatch))
     assert len(sent_log) == 5
     assert sent_log[-1][3] == "https://tasks.example.com?tab=lists"
+
+
+def test_vapid_keys_privacy_subscriptions_and_webpush_dispatch(client):
+    import asyncio
+    import base64
+    import json
+    from py_vapid import Vapid
+    from pywebpush import WebPushException
+    from linen.backend.services import dispatch_to_target, send_web_push_to_member
+
+    # 1. Public key is valid 65-byte uncompressed P-256 EC point (starts with 0x04)
+    pub_res = client.get("/api/push/public-key")
+    assert pub_res.status_code == 200
+    pub_b64 = pub_res.json()["public_key"]
+    padded = pub_b64 + "=" * (-len(pub_b64) % 4)
+    raw = base64.urlsafe_b64decode(padded)
+    assert len(raw) == 65 and raw[0] == 0x04
+
+    # 2. Private key loads cleanly in py_vapid (from PEM) and NEVER leaks in client responses
+    from linen.backend.db import get_conn
+    with get_conn() as conn:
+        priv_pem = conn.execute("SELECT value FROM settings WHERE key='vapid_private_key'").fetchone()["value"]
+    vapid_obj = Vapid.from_pem(priv_pem.encode("ascii"))
+    assert vapid_obj.private_key is not None
+
+    assert "vapid_private_key" not in client.get("/api/settings").json()
+    assert "vapid_private_key" not in client.get("/api/bootstrap").json()["settings"]
+    assert "vapid_private_key" not in client.get("/api/export").json()["settings"]
+
+    # 3. Subscribe + upsert + list
+    sub_payload = {
+        "member": "primary",
+        "device_label": "iPhone PWA",
+        "endpoint": "https://web.push.apple.com/test-endpoint-1",
+        "keys": {"p256dh": "BTestP256dhKeyValue12345", "auth": "TestAuthKey123"},
+    }
+    created = client.post("/api/push/subscribe", json=sub_payload).json()
+    assert created["device_label"] == "iPhone PWA"
+    assert "p256dh" not in created
+
+    updated = client.post("/api/push/subscribe", json={**sub_payload, "member": "partner"}).json()
+    assert updated["id"] == created["id"]
+    assert updated["member"] == "partner"
+    assert len(client.get("/api/push/subscriptions").json()) == 1
+
+    # 4. Web Push dispatches JSON with tab/url even when HA notify service is blank
+    sent_push = []
+
+    def fake_webpush(sub_info, payload_str, priv_key, subject):
+        sent_push.append((sub_info["endpoint"], json.loads(payload_str), subject))
+
+    client.patch("/api/settings", json={"notify_app_url": "https://tasks.example.com"})
+    results = asyncio.run(
+        dispatch_to_target(
+            {"notify_app_url": "https://tasks.example.com", "partner_notify_service": ""},
+            "partner",
+            "Linen · Morning",
+            "Top 3 ready",
+            tab="chores",
+            tag="linen-morning",
+            webpush_fn=fake_webpush,
+        )
+    )
+    assert len(sent_push) == 1
+    assert sent_push[0][1]["tab"] == "chores"
+    assert sent_push[0][1]["url"] == "./?tab=chores"
+    assert sent_push[0][2] == "https://tasks.example.com"
+    assert any(r["channel"] == "pwa" and r["sent"] is True for r in results)
+
+    # 5. Expired 410 Gone subscription is automatically pruned
+    class FakeResp:
+        status_code = 410
+
+    def expired_webpush(_sub, _payload, _priv, _subj):
+        raise WebPushException("Gone", response=FakeResp())
+
+    exp_res = asyncio.run(
+        send_web_push_to_member("partner", "Linen", "Test", webpush_fn=expired_webpush)
+    )
+    assert exp_res[0]["expired"] is True
+    assert client.get("/api/push/subscriptions").json() == []
+
+    # 6. Delete non-existent returns 404
+    assert client.delete(f"/api/push/subscriptions/{created['id']}").status_code == 404

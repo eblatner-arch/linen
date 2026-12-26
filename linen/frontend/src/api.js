@@ -219,6 +219,14 @@ export const api = {
     }),
   previewNotify: (kind, send = true) =>
     request('/notify/preview', { method: 'POST', body: JSON.stringify({ kind, send }) }),
+  getPushPublicKey: () => request('/push/public-key'),
+  getPushSubscriptions: () => request('/push/subscriptions'),
+  subscribePush: (payload) =>
+    request('/push/subscribe', { method: 'POST', body: JSON.stringify(payload) }),
+  deletePushSubscription: (id) =>
+    request(`/push/subscriptions/${id}`, { method: 'DELETE' }),
+  testPush: (payload) =>
+    request('/push/test', { method: 'POST', body: JSON.stringify(payload) }),
   clearSampleData: () =>
     request('/sample-data/clear', { method: 'POST' }),
   exportUrl: () => `${API_BASE}/export`,
