@@ -196,7 +196,7 @@ class FocusSessionPatch(BaseModel):
 
 
 NotifyTarget = Literal["primary", "partner", "both"]
-AppTab = Literal["today", "chores", "dump", "lists"]
+AppTab = Literal["today", "tasks", "chores", "dump", "lists"]
 
 
 class SettingsPatch(BaseModel):

@@ -4,6 +4,7 @@ import {
   Home,
   Inbox,
   ListChecks,
+  ListTodo,
   Moon,
   Plus,
   Settings,
@@ -13,6 +14,7 @@ import {
 import { api, loadPersistedBootstrap, warmUp } from './api.js';
 import { playSoftChime, playTickTap } from './sound.js';
 import TodayView from './views/TodayView.jsx';
+import TasksView from './views/TasksView.jsx';
 import ChoresView from './views/ChoresView.jsx';
 import DumpView from './views/DumpView.jsx';
 import ListsView from './views/ListsView.jsx';
@@ -76,7 +78,7 @@ function applyThemeAttr(mode) {
   if (meta) meta.setAttribute('content', isDark ? '#171413' : '#FAF7F2');
 }
 
-const VALID_TABS = new Set(['today', 'chores', 'dump', 'lists', 'settings']);
+const VALID_TABS = new Set(['today', 'tasks', 'chores', 'dump', 'lists', 'settings']);
 
 function getInitialTab() {
   try {
@@ -803,6 +805,7 @@ export default function App() {
 
   const navItems = [
     { id: 'today', label: 'Today', icon: CalendarCheck2, badge: 0 },
+    { id: 'tasks', label: 'Tasks', icon: ListTodo, badge: 0 },
     { id: 'chores', label: 'Home', icon: Home, badge: data.summary?.ready_chores || 0 },
     { id: 'dump', label: 'Dump', icon: Inbox, badge: data.summary?.inbox_count || 0 },
     { id: 'lists', label: 'Lists', icon: ListChecks, badge: 0 },
@@ -923,6 +926,21 @@ export default function App() {
           />
         )}
 
+        {tab === 'tasks' && (
+          <TasksView
+            data={data}
+            ownerFilter={ownerFilter}
+            onChangeOwnerFilter={setOwnerFilter}
+            onToggleDone={handleToggleTaskDone}
+            onToggleTop3={handleToggleTop3}
+            onQuickCreate={handleCreateTask}
+            onInspectTask={(task) => setInspector({ open: true, mode: 'edit', task, defaultStatus: task.status || 'today' })}
+            onMoveToToday={(task) => handleUpdateTask(task.id, { status: 'today', due_date: data.today })}
+            onStartTimer={(t) => startTimerForTarget({ ...t, kind: 'task' }, true)}
+            onOpenNewTask={() => setInspector({ open: true, mode: 'create', task: null, defaultStatus: 'today' })}
+          />
+        )}
+
         {tab === 'chores' && (
           <ChoresView
             data={data}
@@ -987,34 +1005,19 @@ export default function App() {
         )}
       </main>
 
-      {/* Mobile Floating Frosted Pill Dock */}
+      {/* Mobile Floating + Quick-Add Button */}
+      <button
+        type="button"
+        className="mobile-fab"
+        onClick={openQuickCapture}
+        aria-label="Add to Linen"
+      >
+        <Plus size={22} />
+      </button>
+
+      {/* Mobile Floating Frosted Pill Dock (5 Tabs) */}
       <nav className="mobile-dock" aria-label="Mobile navigation">
-        {navItems.slice(0, 2).map((item) => {
-          const Icon = item.icon;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              className={`dock-btn ${tab === item.id ? 'active' : ''}`}
-              onClick={() => setTab(item.id)}
-            >
-              <Icon size={19} />
-              <span>{item.label}</span>
-              {item.badge > 0 && <span className="dock-badge num">{item.badge}</span>}
-            </button>
-          );
-        })}
-
-        <button
-          type="button"
-          className="dock-add-btn"
-          onClick={openQuickCapture}
-          aria-label="Quick add"
-        >
-          <Plus size={22} />
-        </button>
-
-        {navItems.slice(2).map((item) => {
+        {navItems.map((item) => {
           const Icon = item.icon;
           return (
             <button

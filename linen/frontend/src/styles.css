@@ -1219,6 +1219,10 @@ select:focus-visible {
   display: none;
 }
 
+.mobile-fab {
+  display: none;
+}
+
 .mobile-only {
   display: none;
 }
@@ -1255,7 +1259,7 @@ select:focus-visible {
   }
 
   .main-canvas {
-    padding: 18px 16px calc(108px + env(safe-area-inset-bottom, 0px));
+    padding: 18px 16px calc(142px + env(safe-area-inset-bottom, 0px));
   }
 
   .today-grid {
@@ -1311,15 +1315,15 @@ select:focus-visible {
   }
 
   .mobile-dock {
-    display: flex;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     position: fixed;
     left: 14px;
     right: 14px;
     bottom: calc(12px + env(safe-area-inset-bottom, 0px));
     z-index: 50;
     align-items: center;
-    justify-content: space-around;
-    padding: 6px 8px;
+    padding: 6px 6px;
     border-radius: var(--radius-pill);
     background: var(--bg-dock);
     backdrop-filter: blur(18px);
@@ -1366,17 +1370,25 @@ select:focus-visible {
     justify-content: center;
   }
 
-  .dock-add-btn {
-    width: 44px;
-    height: 44px;
+  .mobile-fab {
+    display: inline-flex;
+    position: fixed;
+    right: 16px;
+    bottom: calc(82px + env(safe-area-inset-bottom, 0px));
+    z-index: 48;
+    width: 50px;
+    height: 50px;
     border-radius: 50%;
     background: var(--accent);
     color: var(--accent-ink);
-    display: inline-flex;
     align-items: center;
     justify-content: center;
-    box-shadow: 0 6px 16px rgba(140, 74, 94, 0.34);
-    flex-shrink: 0;
+    box-shadow: 0 8px 22px rgba(140, 74, 94, 0.38);
+    transition: transform 0.14s ease, box-shadow 0.14s ease;
+  }
+
+  .mobile-fab:active {
+    transform: scale(0.94);
   }
 
   .toast-container {

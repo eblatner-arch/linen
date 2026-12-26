@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.7.0
+- Added a dedicated **Tasks** tab (**Today** · **Tasks** · **Home** · **Dump** · **Lists**) grouping all open tasks into **Today**, **Tomorrow**, **This Week**, **Later**, and **Someday**, plus a collapsible **Completed** tray.
+- Moved the mobile quick-add **`+`** button to a floating bottom-right button above the 5-tab dock for effortless thumb reach.
+
 ## 1.6.5
 - Fixed iOS PWA modals (like *New list* and *Add to Linen*) being hidden behind the on-screen keyboard by tracking `window.visualViewport` in `SheetModal`.
 - Fixed the iPhone status bar / Dynamic Island clipping the top half of the Linen header by integrating `safe-area-inset-top` directly into `.masthead`.
