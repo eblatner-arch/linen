@@ -510,10 +510,10 @@ export default function TodayView({
       <div className="energy-bar">
         <div className="pill-rail" role="group" aria-label="Filter by energy">
           {[
-            { id: 'all', label: 'All energy', dot: null, cls: '' },
-            { id: 'low', label: 'Low Battery', dot: 'low', cls: 'sage' },
+            { id: 'all', label: 'All', dot: null, cls: '' },
+            { id: 'low', label: 'Low', dot: 'low', cls: 'sage' },
             { id: 'medium', label: 'Steady', dot: 'medium', cls: 'honey' },
-            { id: 'high', label: 'In the Zone', dot: 'high', cls: 'clay' },
+            { id: 'high', label: 'Focus', dot: 'high', cls: 'clay' },
           ].map((e) => (
             <button
               key={e.id}

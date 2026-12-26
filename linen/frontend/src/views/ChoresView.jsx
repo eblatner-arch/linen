@@ -85,15 +85,15 @@ export default function ChoresView({
     <div>
       <div className="view-header">
         <div>
-          <div className="view-eyebrow">Rhythm &amp; upkeep</div>
+          <div className="view-eyebrow">Home · Room upkeep &amp; routines</div>
           <h1 className="view-title">
-            {subTab === 'chores' ? 'Home Chores' : 'Daily Routines'}
+            {subTab === 'chores' ? 'Home Upkeep' : 'Daily Routines'}
           </h1>
           <p className="view-whisper">
             {subTab === 'chores'
               ? readyCount > 0
-                ? `${readyCount} spot${readyCount === 1 ? '' : 's'} ready for a refresh — flexible chores reset from the day you finish them.`
-                : 'Everything around the house is feeling fresh.'
+                ? `${readyCount} spot${readyCount === 1 ? '' : 's'} ready — recurring house upkeep tied to a room, showing on Today when ready.`
+                : 'Everything around the house is feeling fresh. House upkeep resets when you finish it.'
               : 'Gentle checklists that auto-reset each morning or week.'}
           </p>
         </div>

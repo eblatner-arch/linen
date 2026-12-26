@@ -803,7 +803,7 @@ export default function App() {
 
   const navItems = [
     { id: 'today', label: 'Today', icon: CalendarCheck2, badge: 0 },
-    { id: 'chores', label: 'Chores', icon: Home, badge: data.summary?.ready_chores || 0 },
+    { id: 'chores', label: 'Home', icon: Home, badge: data.summary?.ready_chores || 0 },
     { id: 'dump', label: 'Dump', icon: Inbox, badge: data.summary?.inbox_count || 0 },
     { id: 'lists', label: 'Lists', icon: ListChecks, badge: 0 },
   ];
@@ -1037,10 +1037,14 @@ export default function App() {
         mode={inspector.mode}
         task={inspectorTask}
         defaultStatus={inspector.defaultStatus}
+        rooms={data.rooms || []}
+        lists={data.lists || []}
         settings={data.settings}
         currentUser={data.current_user}
         onClose={() => setInspector((p) => ({ ...p, open: false }))}
         onCreate={handleCreateTask}
+        onCreateChore={handleCreateChore}
+        onAddListItem={handleAddListItem}
         onUpdate={handleUpdateTask}
         onDelete={handleDeleteTask}
         onPushTomorrow={handlePushTomorrow}

@@ -4,15 +4,22 @@ import { SheetModal, ConfirmModal } from './SheetModal.jsx';
 import RecurrencePicker from './RecurrencePicker.jsx';
 import { isVoiceSupported, startVoiceCapture } from '../voice.js';
 
+const DEFAULT_ROOMS = ['Kitchen', 'Living', 'Bedroom', 'Bath', 'Laundry', 'Entry', 'General'];
+const DEFAULT_CHORE_RECURRENCE = { mode: 'after_completion', interval: 7, unit: 'days' };
+
 export default function TaskInspector({
   open,
   task,
   mode = 'edit', // 'create' | 'edit'
   defaultStatus = 'today',
+  rooms = [],
+  lists = [],
   settings,
   currentUser,
   onClose,
   onCreate,
+  onCreateChore,
+  onAddListItem,
   onUpdate,
   onDelete,
   onPushTomorrow,
@@ -24,6 +31,11 @@ export default function TaskInspector({
   onSendNudge,
 }) {
   const isCreate = mode === 'create' || !task;
+  const roomOptions = rooms.length > 0 ? rooms : DEFAULT_ROOMS;
+  const [createKind, setCreateKind] = useState('task'); // 'task' | 'chore' | 'list'
+  const [choreRoom, setChoreRoom] = useState(roomOptions[0] || 'Kitchen');
+  const [choreRecurrence, setChoreRecurrence] = useState(DEFAULT_CHORE_RECURRENCE);
+  const [listId, setListId] = useState(lists[0]?.id ?? '');
   const [title, setTitle] = useState('');
   const [notes, setNotes] = useState('');
   const [status, setStatus] = useState(defaultStatus);
@@ -48,6 +60,10 @@ export default function TaskInspector({
   useEffect(() => {
     if (!open) return;
     if (isCreate) {
+      setCreateKind('task');
+      setChoreRoom((rooms.length > 0 ? rooms : DEFAULT_ROOMS)[0] || 'Kitchen');
+      setChoreRecurrence(DEFAULT_CHORE_RECURRENCE);
+      setListId(lists[0]?.id ?? '');
       setTitle('');
       setNotes('');
       setStatus(defaultStatus);
@@ -81,6 +97,30 @@ export default function TaskInspector({
     e?.preventDefault();
     const clean = title.trim();
     if (!clean) return;
+    if (isCreate && createKind === 'chore') {
+      onCreateChore?.({
+        title: clean,
+        room: choreRoom || 'General',
+        notes: notes.trim(),
+        recurrence: choreRecurrence,
+        energy,
+        est_minutes: Number(estMinutes) || 10,
+        owner,
+        is_essential: isEssential,
+      });
+      onClose();
+      return;
+    }
+    if (isCreate && createKind === 'list') {
+      if (!listId) return;
+      onAddListItem?.(Number(listId), {
+        title: clean,
+        note: notes.trim(),
+        owner,
+      });
+      onClose();
+      return;
+    }
     const payload = {
       title: clean,
       notes: notes.trim(),
@@ -114,7 +154,7 @@ export default function TaskInspector({
       <SheetModal
         open={open}
         onClose={onClose}
-        title={isCreate ? 'Add a task' : 'Edit task'}
+        title={isCreate ? 'Add to Linen' : 'Edit task'}
         footer={
           <>
             {!isCreate && (
@@ -131,20 +171,76 @@ export default function TaskInspector({
             <button type="button" className="btn btn-soft" onClick={onClose}>
               Cancel
             </button>
-            <button type="button" className="btn btn-primary" onClick={handleSave}>
-              {isCreate ? 'Add' : 'Save'}
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={!title.trim() || (isCreate && createKind === 'list' && !listId)}
+              onClick={handleSave}
+            >
+              {isCreate
+                ? createKind === 'chore'
+                  ? 'Add Chore'
+                  : createKind === 'list'
+                    ? 'Add to List'
+                    : 'Add Task'
+                : 'Save'}
             </button>
           </>
         }
       >
         <form onSubmit={handleSave}>
+          {isCreate && (
+            <div className="field">
+              <div className="segmented" style={{ width: '100%' }}>
+                {[
+                  { id: 'task', label: 'Task' },
+                  { id: 'chore', label: 'Home chore' },
+                  { id: 'list', label: 'List item' },
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    className={`seg-btn ${createKind === opt.id ? 'active' : ''}`}
+                    style={{ flex: 1 }}
+                    onClick={() => {
+                      setCreateKind(opt.id);
+                      if (opt.id === 'chore') {
+                        setOwner('shared');
+                        setEnergy('low');
+                        setEstMinutes(10);
+                      } else if (opt.id === 'list') {
+                        setOwner('shared');
+                      } else {
+                        setOwner('primary');
+                      }
+                    }}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           <div className="field">
-            <label className="field-label">What needs doing</label>
+            <label className="field-label">
+              {isCreate && createKind === 'chore'
+                ? 'Chore'
+                : isCreate && createKind === 'list'
+                  ? 'Item'
+                  : 'What needs doing'}
+            </label>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
               <input
                 className="input"
                 autoFocus={isCreate}
-                placeholder="Write it down simply…"
+                placeholder={
+                  isCreate && createKind === 'chore'
+                    ? 'e.g., Wash throw blankets'
+                    : isCreate && createKind === 'list'
+                      ? 'e.g., Oat milk'
+                      : 'Write it down simply…'
+                }
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
               />
@@ -162,8 +258,8 @@ export default function TaskInspector({
                       onEnd: () => setListening(false),
                     });
                   }}
-                  title="Dictate task"
-                  aria-label="Dictate task"
+                  title="Dictate"
+                  aria-label="Dictate"
                 >
                   {listening ? <MicOff size={16} /> : <Mic size={16} />}
                 </button>
@@ -171,104 +267,230 @@ export default function TaskInspector({
             </div>
           </div>
 
-          <div className="field">
-            <label className="field-label">Notes</label>
-            <textarea
-              className="textarea"
-              placeholder="Tiny details, links, or the easiest first step"
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-            />
-          </div>
+          {isCreate && createKind === 'list' ? (
+            <>
+              <div className="field-row">
+                <div className="field">
+                  <label className="field-label">List</label>
+                  {lists.length > 0 ? (
+                    <select
+                      className="select"
+                      value={listId}
+                      onChange={(e) => setListId(e.target.value)}
+                    >
+                      {lists.map((l) => (
+                        <option key={l.id} value={l.id}>
+                          {l.name}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <div className="card-meta" style={{ padding: '10px 0' }}>
+                      Create a list on the Lists tab first.
+                    </div>
+                  )}
+                </div>
+                <div className="field">
+                  <label className="field-label">Who</label>
+                  <select className="select" value={owner} onChange={(e) => setOwner(e.target.value)}>
+                    <option value="shared">Shared</option>
+                    <option value="primary">{primaryName}</option>
+                    <option value="partner">{partnerName}</option>
+                  </select>
+                </div>
+              </div>
+              <div className="field">
+                <label className="field-label">Note (optional)</label>
+                <input
+                  className="input"
+                  placeholder="Quantity, brand, or detail…"
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                />
+              </div>
+            </>
+          ) : isCreate && createKind === 'chore' ? (
+            <>
+              <div className="field-row">
+                <div className="field">
+                  <label className="field-label">Room / Zone</label>
+                  <select
+                    className="select"
+                    value={choreRoom}
+                    onChange={(e) => setChoreRoom(e.target.value)}
+                  >
+                    {roomOptions.map((r) => (
+                      <option key={r} value={r}>
+                        {r}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field">
+                  <label className="field-label">Who</label>
+                  <select className="select" value={owner} onChange={(e) => setOwner(e.target.value)}>
+                    <option value="shared">Shared</option>
+                    <option value="primary">{primaryName}</option>
+                    <option value="partner">{partnerName}</option>
+                  </select>
+                </div>
+              </div>
 
-          <div className="field-row">
-            <div className="field">
-              <label className="field-label">Place</label>
-              <select className="select" value={status} onChange={(e) => setStatus(e.target.value)}>
-                <option value="today">Today</option>
-                <option value="inbox">Brain Dump</option>
-                <option value="someday">Someday</option>
-                {!isCreate && <option value="done">Done</option>}
-              </select>
-            </div>
-            <div className="field">
-              <label className="field-label">Who</label>
-              <select className="select" value={owner} onChange={(e) => setOwner(e.target.value)}>
-                <option value="primary">{primaryName}</option>
-                <option value="partner">{partnerName}</option>
-                <option value="shared">Shared</option>
-              </select>
-            </div>
-          </div>
-
-          <div className="field-row">
-            <div className="field">
-              <label className="field-label">Due date</label>
-              <input
-                type="date"
-                className="input"
-                value={dueDate}
-                onChange={(e) => setDueDate(e.target.value)}
+              <RecurrencePicker
+                value={choreRecurrence}
+                onChange={setChoreRecurrence}
+                allowNone={false}
               />
-            </div>
-            <div className="field">
-              <label className="field-label">Time estimate</label>
-              <select
-                className="select"
-                value={estMinutes}
-                onChange={(e) => setEstMinutes(Number(e.target.value))}
-              >
-                {[5, 10, 15, 20, 30, 45, 60, 90].map((m) => (
-                  <option key={m} value={m}>
-                    {m} min
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
 
-          <div className="field">
-            <label className="field-label">Energy</label>
-            <div className="pill-rail">
-              {[
-                { id: 'low', label: 'Low', cls: 'sage' },
-                { id: 'medium', label: 'Steady', cls: 'honey' },
-                { id: 'high', label: 'Focus', cls: 'clay' },
-              ].map((e) => (
+              <div className="field-row">
+                <div className="field">
+                  <label className="field-label">Energy</label>
+                  <div className="pill-rail">
+                    {[
+                      { id: 'low', label: 'Low', cls: 'sage' },
+                      { id: 'medium', label: 'Steady', cls: 'honey' },
+                      { id: 'high', label: 'Focus', cls: 'clay' },
+                    ].map((e) => (
+                      <button
+                        key={e.id}
+                        type="button"
+                        className={`filter-pill ${energy === e.id ? `active ${e.cls}` : ''}`}
+                        onClick={() => setEnergy(e.id)}
+                      >
+                        {e.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="field">
+                  <label className="field-label">Time estimate</label>
+                  <select
+                    className="select"
+                    value={estMinutes}
+                    onChange={(e) => setEstMinutes(Number(e.target.value))}
+                  >
+                    {[2, 5, 10, 15, 20, 30, 45, 60].map((m) => (
+                      <option key={m} value={m}>
+                        {m} min
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="field">
                 <button
-                  key={e.id}
                   type="button"
-                  className={`filter-pill ${energy === e.id ? `active ${e.cls}` : ''}`}
-                  onClick={() => setEnergy(e.id)}
+                  className={`btn ${isEssential ? 'btn-sage' : 'btn-soft'}`}
+                  onClick={() => setIsEssential((v) => !v)}
                 >
-                  {e.label}
+                  <Heart size={14} fill={isEssential ? 'currentColor' : 'none'} />
+                  {isEssential ? 'Essential' : 'Mark Essential'}
                 </button>
-              ))}
-            </div>
-          </div>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="field">
+                <label className="field-label">Notes</label>
+                <textarea
+                  className="textarea"
+                  placeholder="Tiny details, links, or the easiest first step"
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                />
+              </div>
 
-          <RecurrencePicker value={recurrence} onChange={setRecurrence} allowNone />
+              <div className="field-row">
+                <div className="field">
+                  <label className="field-label">Place</label>
+                  <select className="select" value={status} onChange={(e) => setStatus(e.target.value)}>
+                    <option value="today">Today</option>
+                    <option value="inbox">Brain Dump</option>
+                    <option value="someday">Someday</option>
+                    {!isCreate && <option value="done">Done</option>}
+                  </select>
+                </div>
+                <div className="field">
+                  <label className="field-label">Who</label>
+                  <select className="select" value={owner} onChange={(e) => setOwner(e.target.value)}>
+                    <option value="primary">{primaryName}</option>
+                    <option value="partner">{partnerName}</option>
+                    <option value="shared">Shared</option>
+                  </select>
+                </div>
+              </div>
 
-          <div className="field" style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-            {status === 'today' && (
-              <button
-                type="button"
-                className={`btn ${isTop3 ? 'btn-primary' : 'btn-soft'}`}
-                onClick={() => setIsTop3((v) => !v)}
-              >
-                <Star size={14} fill={isTop3 ? 'currentColor' : 'none'} />
-                {isTop3 ? 'Pinned as Anchor' : 'Pin as Anchor'}
-              </button>
-            )}
-            <button
-              type="button"
-              className={`btn ${isEssential ? 'btn-sage' : 'btn-soft'}`}
-              onClick={() => setIsEssential((v) => !v)}
-            >
-              <Heart size={14} fill={isEssential ? 'currentColor' : 'none'} />
-              {isEssential ? 'Essential' : 'Mark Essential'}
-            </button>
-          </div>
+              <div className="field-row">
+                <div className="field">
+                  <label className="field-label">Due date</label>
+                  <input
+                    type="date"
+                    className="input"
+                    value={dueDate}
+                    onChange={(e) => setDueDate(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label className="field-label">Time estimate</label>
+                  <select
+                    className="select"
+                    value={estMinutes}
+                    onChange={(e) => setEstMinutes(Number(e.target.value))}
+                  >
+                    {[5, 10, 15, 20, 30, 45, 60, 90].map((m) => (
+                      <option key={m} value={m}>
+                        {m} min
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="field">
+                <label className="field-label">Energy</label>
+                <div className="pill-rail">
+                  {[
+                    { id: 'low', label: 'Low', cls: 'sage' },
+                    { id: 'medium', label: 'Steady', cls: 'honey' },
+                    { id: 'high', label: 'Focus', cls: 'clay' },
+                  ].map((e) => (
+                    <button
+                      key={e.id}
+                      type="button"
+                      className={`filter-pill ${energy === e.id ? `active ${e.cls}` : ''}`}
+                      onClick={() => setEnergy(e.id)}
+                    >
+                      {e.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <RecurrencePicker value={recurrence} onChange={setRecurrence} allowNone />
+
+              <div className="field" style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                {status === 'today' && (
+                  <button
+                    type="button"
+                    className={`btn ${isTop3 ? 'btn-primary' : 'btn-soft'}`}
+                    onClick={() => setIsTop3((v) => !v)}
+                  >
+                    <Star size={14} fill={isTop3 ? 'currentColor' : 'none'} />
+                    {isTop3 ? 'Pinned as Anchor' : 'Pin as Anchor'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className={`btn ${isEssential ? 'btn-sage' : 'btn-soft'}`}
+                  onClick={() => setIsEssential((v) => !v)}
+                >
+                  <Heart size={14} fill={isEssential ? 'currentColor' : 'none'} />
+                  {isEssential ? 'Essential' : 'Mark Essential'}
+                </button>
+              </div>
+            </>
+          )}
         </form>
 
         {!isCreate && (

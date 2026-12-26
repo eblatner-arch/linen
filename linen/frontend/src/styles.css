@@ -421,16 +421,10 @@ select:focus-visible {
 
 .pill-rail {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  overflow-x: auto;
-  scrollbar-width: none;
-  padding-bottom: 1px;
   max-width: 100%;
-}
-
-.pill-rail::-webkit-scrollbar {
-  display: none;
 }
 
 .filter-pill {

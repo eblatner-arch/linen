@@ -306,12 +306,12 @@ export default function DumpView({
     <div>
       <div className="view-header">
         <div>
-          <div className="view-eyebrow">Unfiltered capture</div>
+          <div className="view-eyebrow">Front door · Don’t sort yet</div>
           <h1 className="view-title">Brain Dump</h1>
           <p className="view-whisper">
             {geminiEnabled
-              ? 'Speak or paste a messy thought — Gemini will sort tasks, chores, and groceries for your review.'
-              : 'Get it out of your head first — sort it later. Paste a whole list to split each line automatically.'}
+              ? 'Speak or type anything on your mind — Gemini sorts it into Today, Home, or Lists for your review.'
+              : 'Get it out of your head first, then send each thought to Today, Home, or a List.'}
           </p>
         </div>
       </div>
