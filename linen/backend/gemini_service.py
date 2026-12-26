@@ -270,9 +270,11 @@ async def parse_brain_dump(
         "  ]\n"
         "}\n"
         "Rules:\n"
+        "- If no audio was provided, return \"transcript\": \"\".\n"
         "- Shopping/grocery items go to kind=\"list_item\" matched to the best existing list.\n"
         "- Repeating home upkeep (e.g. 'litter box every 2 days', 'sheets weekly') goes to kind=\"chore\" with room + recurrence.\n"
-        "- One-off actions, calls, errands, appointments go to kind=\"task\". Resolve relative dates like 'tomorrow' using today's date.\n"
+        "- One-off actions, calls, errands, appointments go to kind=\"task\". Resolve relative dates like 'tomorrow' or 'in 2 days' using today's date, and for dated one-off tasks (today, tomorrow, or a future date) set status=\"today\" with due_date=\"YYYY-MM-DD\".\n"
+        "- Keep \"subtasks\": [] for quick/simple actions (e.g. 'Call mom', 'Call doctor', anything under ~20 min). Only suggest 2-3 tiny physical micro-steps when a task feels genuinely big or multi-part.\n"
         "- Keep titles short and warm. Do not invent items that were not mentioned.\n"
     )
 

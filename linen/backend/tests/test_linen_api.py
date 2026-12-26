@@ -949,3 +949,29 @@ def test_gemini_models_helium_thinking_migration_and_custom_id(client, tmp_path,
     # 4. PATCH /api/settings accepts & persists a custom model ID
     updated = client.patch("/api/settings", json={"gemini_model": "gemini-custom-preview"}).json()
     assert updated["gemini_model"] == "gemini-custom-preview"
+
+    # 5. Selected default_owner pill in Brain Dump takes precedence over logged-in Cloudflare user
+    client.patch(
+        "/api/settings",
+        json={
+            "gemini_api_key": "AIzaSyOwnerTest12345",
+            "primary_member_email": "alice@example.com",
+            "partner_member_email": "bob@example.com",
+        },
+    )
+    captured_contexts = []
+
+    async def fake_parse_dump(_key, _model, text=None, audio_base64=None, audio_mime=None, context=None):
+        captured_contexts.append(context)
+        return {"transcript": "", "items": [], "model": _model}
+
+    monkeypatch.setattr("linen.backend.main.parse_brain_dump", fake_parse_dump)
+    r_owner = client.post(
+        "/api/ai/parse-dump",
+        headers={"Cf-Access-Authenticated-User-Email": "bob@example.com"},
+        json={"text": "call mom", "default_owner": "primary"},
+    )
+    assert r_owner.status_code == 200
+    assert captured_contexts[-1]["default_owner"] == "primary"
+
+    client.patch("/api/settings", json={"clear_gemini_api_key": True})

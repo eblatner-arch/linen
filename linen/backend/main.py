@@ -120,7 +120,7 @@ async def lifespan(_app: FastAPI):
             pass
 
 
-app = FastAPI(title="Linen — Daily Rhythm & Home", version="1.6.1", lifespan=lifespan)
+app = FastAPI(title="Linen — Daily Rhythm & Home", version="1.6.2", lifespan=lifespan)
 
 
 def _current_user(request: Request, settings: dict[str, str]) -> dict[str, Any]:
@@ -1315,7 +1315,7 @@ async def ai_parse_dump(body: AiParseDumpRequest, request: Request) -> dict[str,
         "weekday": now.strftime("%A"),
         "primary_name": s.get("primary_member_name") or "Me",
         "partner_name": s.get("partner_member_name") or "Partner",
-        "default_owner": actor.get("member") or body.default_owner or "primary",
+        "default_owner": body.default_owner or actor.get("member") or "primary",
         "lists": [{"id": l["id"], "name": l["name"]} for l in lists],
         "rooms": rooms,
     }

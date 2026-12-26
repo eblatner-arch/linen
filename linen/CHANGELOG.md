@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.6.2
+- Made **Smart Sort** the primary button & Enter/⌘+Enter default in Brain Dump when Gemini is connected (with **Park raw** as a quiet secondary option) and added 1-tap **Smart Sort** directly onto items in *Waiting to sort* (auto-clearing the raw unsplit item after saving).
+- Fixed Review modal labels so tomorrow/future dates show **`Task · Tomorrow`** or **`Task · Mon, Dec 28`** instead of `Task · Today`, and hid the duplicate transcript quote box for typed text.
+- Made Review modal items editable before saving: tap owner to cycle (`primary` / `partner` / `shared`), switch item type (`Task` / `Chore` / `List`), edit due date inline, and dismiss individual suggested micro-steps.
+- Fixed Brain Dump owner pill selection (`default_owner`) taking priority over the logged-in user during Smart Sort, and tightened the Gemini prompt so quick tasks don't get unnecessary subtasks.
+
 ## 1.6.1
 - Switched the default Gemini model from deprecated `gemini-2.5-flash-lite` to **`gemini-3.1-flash-lite`** (with automatic migration for existing installs).
 - Added **`gemini-helium`** to the model picker with automatic `thinkingConfig.thinkingLevel: "low"` (`"minimal"` on key tests) for fast, token-efficient JSON extraction; removed `gemini-2.5-flash-lite` and `gemini-3.8-flash`.

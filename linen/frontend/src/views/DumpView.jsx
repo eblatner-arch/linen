@@ -15,11 +15,42 @@ import {
   Square,
   Star,
   Trash2,
+  X,
 } from 'lucide-react';
 import { api } from '../api.js';
 import { ownerChipClass, ownerLabel } from './TodayView.jsx';
 import { SheetModal } from '../components/SheetModal.jsx';
 import { isAudioRecordSupported, isVoiceSupported, startAudioRecorder, startVoiceCapture } from '../voice.js';
+
+const OWNER_CYCLE = ['primary', 'partner', 'shared'];
+
+function parseLocalDate(isoStr) {
+  const parts = String(isoStr || '').split('-').map(Number);
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return null;
+  return new Date(parts[0], parts[1] - 1, parts[2]);
+}
+
+function formatTaskScheduleLabel(item, todayStr) {
+  if (item.status === 'someday') return 'Task · Someday';
+  if (item.status === 'inbox') return 'Task · Dump';
+  if (item.due_date && todayStr && item.due_date > todayStr) {
+    const dueDt = parseLocalDate(item.due_date);
+    const todayDt = parseLocalDate(todayStr);
+    if (dueDt && todayDt) {
+      const diffDays = Math.round((dueDt - todayDt) / 86400000);
+      if (diffDays === 1) return 'Task · Tomorrow';
+      return (
+        'Task · ' +
+        dueDt.toLocaleDateString('en-US', {
+          weekday: 'short',
+          month: 'short',
+          day: 'numeric',
+        })
+      );
+    }
+  }
+  return 'Task · Today';
+}
 
 export default function DumpView({
   data,
@@ -40,6 +71,7 @@ export default function DumpView({
 
   const [text, setText] = useState('');
   const [captureOwner, setCaptureOwner] = useState(data.current_user?.member || 'primary');
+  const ownerTouchedRef = useRef(false);
   const [listening, setListening] = useState(false);
   const [recording, setRecording] = useState(false);
   const [recSeconds, setRecSeconds] = useState(0);
@@ -47,7 +79,7 @@ export default function DumpView({
   const recTimerRef = useRef(null);
 
   const [parsing, setParsing] = useState(false);
-  const [review, setReview] = useState(null); // { transcript, items: [{...item, _checked, _key}] }
+  const [review, setReview] = useState(null); // { transcript, fromAudio, sourceTaskId, items: [{...item, _checked, _key}] }
 
   const [somedayOpen, setSomedayOpen] = useState(false);
   const [subDrafts, setSubDrafts] = useState({});
@@ -56,6 +88,12 @@ export default function DumpView({
 
   const voiceSupported = isVoiceSupported();
   const audioSupported = isAudioRecordSupported();
+
+  useEffect(() => {
+    if (!ownerTouchedRef.current && data.current_user?.member) {
+      setCaptureOwner(data.current_user.member);
+    }
+  }, [data.current_user?.member]);
 
   useEffect(() => {
     return () => {
@@ -81,14 +119,25 @@ export default function DumpView({
     setText('');
   };
 
-  const handleKeyDown = (e) => {
-    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey || (!e.shiftKey && !text.includes('\n')))) {
-      e.preventDefault();
+  const handleFormSubmit = (e) => {
+    e?.preventDefault();
+    if (!text.trim() || parsing || recording) return;
+    if (geminiEnabled) {
+      handleSmartSortText();
+    } else {
       handleCapture();
     }
   };
 
-  const runSmartParse = async (payload) => {
+  const handleKeyDown = (e) => {
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey || (!e.shiftKey && !text.includes('\n')))) {
+      e.preventDefault();
+      handleFormSubmit();
+    }
+  };
+
+  const runSmartParse = async (payload, options = {}) => {
+    const { fromAudio = false, sourceTaskId = null } = options;
     setParsing(true);
     try {
       const res = await api.parseAiDump({ ...payload, default_owner: captureOwner });
@@ -98,6 +147,8 @@ export default function DumpView({
       }
       setReview({
         transcript: res.transcript || '',
+        fromAudio,
+        sourceTaskId,
         model: res.model || '',
         items: res.items.map((it, idx) => ({ ...it, _checked: true, _key: `${Date.now()}-${idx}` })),
       });
@@ -110,7 +161,7 @@ export default function DumpView({
 
   const handleSmartSortText = () => {
     if (!text.trim() || parsing) return;
-    runSmartParse({ text: text.trim() });
+    runSmartParse({ text: text.trim() }, { fromAudio: false });
   };
 
   const handleVoiceButton = async () => {
@@ -124,7 +175,10 @@ export default function DumpView({
         if (!active) return;
         try {
           const { base64, mimeType } = await active.stop();
-          await runSmartParse({ audio_base64: base64, audio_mime: mimeType, text: text.trim() || undefined });
+          await runSmartParse(
+            { audio_base64: base64, audio_mime: mimeType, text: text.trim() || undefined },
+            { fromAudio: true }
+          );
         } catch (err) {
           onToast?.(err.message || 'Could not read voice recording.');
         }
@@ -158,6 +212,7 @@ export default function DumpView({
 
   const handleCommitReview = async () => {
     if (!review) return;
+    const sourceTaskId = review.sourceTaskId;
     const chosen = review.items
       .filter((it) => it._checked && it.title.trim())
       .map(({ _checked, _key, recurrence_label, list_name, ...clean }) => clean);
@@ -166,8 +221,21 @@ export default function DumpView({
       return;
     }
     setReview(null);
-    setText('');
+    if (!sourceTaskId) setText('');
     await onCommitAiDump(chosen);
+    if (sourceTaskId) {
+      await onDeleteTask(sourceTaskId);
+    }
+  };
+
+  const updateReviewItem = (key, updater) => {
+    setReview((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        items: prev.items.map((x) => (x._key === key ? updater(x) : x)),
+      };
+    });
   };
 
   const handleQuickSub = (e, taskId) => {
@@ -194,7 +262,7 @@ export default function DumpView({
         </div>
       </div>
 
-      <form className="dump-composer" onSubmit={handleCapture}>
+      <form className="dump-composer" onSubmit={handleFormSubmit}>
         <textarea
           className="dump-textarea"
           placeholder={
@@ -218,7 +286,10 @@ export default function DumpView({
                 type="button"
                 className={`filter-pill ${captureOwner === o.id ? 'active fig' : ''}`}
                 style={{ padding: '4px 11px', fontSize: 12 }}
-                onClick={() => setCaptureOwner(o.id)}
+                onClick={() => {
+                  ownerTouchedRef.current = true;
+                  setCaptureOwner(o.id);
+                }}
               >
                 {o.label}
               </button>
@@ -249,24 +320,33 @@ export default function DumpView({
               </button>
             )}
 
-            {geminiEnabled && (
+            {geminiEnabled ? (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-soft btn-sm"
+                  disabled={!text.trim() || parsing || recording}
+                  onClick={handleCapture}
+                >
+                  Park raw
+                </button>
+                <button
+                  type="submit"
+                  className="btn btn-primary btn-sm"
+                  disabled={!text.trim() || parsing || recording}
+                >
+                  <Layers size={14} /> {parsing ? 'Sorting…' : 'Smart Sort'}
+                </button>
+              </>
+            ) : (
               <button
-                type="button"
-                className="btn btn-outline-fig btn-sm"
+                type="submit"
+                className="btn btn-primary btn-sm"
                 disabled={!text.trim() || parsing || recording}
-                onClick={handleSmartSortText}
               >
-                <Layers size={14} /> {parsing ? 'Sorting…' : 'Smart Sort'}
+                <Plus size={14} /> Capture {text.includes('\n') ? 'lines' : ''}
               </button>
             )}
-
-            <button
-              type="submit"
-              className="btn btn-primary btn-sm"
-              disabled={!text.trim() || parsing || recording}
-            >
-              <Plus size={14} /> Capture {text.includes('\n') ? 'lines' : ''}
-            </button>
           </div>
         </div>
       </form>
@@ -317,6 +397,18 @@ export default function DumpView({
                   </div>
 
                   <div className="triage-row">
+                    {geminiEnabled && (
+                      <button
+                        type="button"
+                        className="triage-btn"
+                        disabled={parsing}
+                        onClick={() =>
+                          runSmartParse({ text: t.title }, { fromAudio: false, sourceTaskId: t.id })
+                        }
+                      >
+                        <Layers size={11} /> Smart Sort
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="triage-btn"
@@ -473,76 +565,198 @@ export default function DumpView({
           </>
         }
       >
-        {review?.transcript && (
+        {review?.fromAudio && review?.transcript && (
           <div className="notify-rule" style={{ marginBottom: 14, fontSize: 13.5, color: 'var(--ink-soft)', fontStyle: 'italic' }}>
             “{review.transcript}”
           </div>
         )}
         <div className="task-list">
-          {(review?.items || []).map((it) => (
-            <div key={it._key} className="task-row" style={{ opacity: it._checked ? 1 : 0.55 }}>
-              <div className="task-row-main">
-                <button
-                  type="button"
-                  className={`check-circle sm ${it._checked ? 'checked' : ''}`}
-                  style={{ marginTop: 8 }}
-                  onClick={() =>
-                    setReview((prev) => ({
-                      ...prev,
-                      items: prev.items.map((x) =>
-                        x._key === it._key ? { ...x, _checked: !x._checked } : x
-                      ),
-                    }))
-                  }
-                  aria-label="Toggle item"
-                >
-                  {it._checked ? <Check size={11} strokeWidth={3} /> : null}
-                </button>
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <input
-                    className="input"
-                    style={{ padding: '6px 10px', fontSize: 14, marginBottom: 6 }}
-                    value={it.title}
-                    onChange={(e) =>
-                      setReview((prev) => ({
-                        ...prev,
-                        items: prev.items.map((x) =>
-                          x._key === it._key ? { ...x, title: e.target.value } : x
-                        ),
-                      }))
+          {(review?.items || []).map((it) => {
+            const destValue =
+              it.kind === 'list_item' && it.list_id != null
+                ? `list:${it.list_id}`
+                : it.kind === 'chore'
+                  ? 'chore'
+                  : 'task';
+            const nextOwner = OWNER_CYCLE[(OWNER_CYCLE.indexOf(it.owner) + 1) % OWNER_CYCLE.length];
+            return (
+              <div key={it._key} className="task-row" style={{ opacity: it._checked ? 1 : 0.55 }}>
+                <div className="task-row-main">
+                  <button
+                    type="button"
+                    className={`check-circle sm ${it._checked ? 'checked' : ''}`}
+                    style={{ marginTop: 8 }}
+                    onClick={() =>
+                      updateReviewItem(it._key, (x) => ({ ...x, _checked: !x._checked }))
                     }
-                  />
-                  <div className="task-chips">
-                    {it.kind === 'list_item' && (
-                      <span className="chip chambray">List · {it.list_name || 'List'}</span>
-                    )}
-                    {it.kind === 'chore' && (
-                      <span className="chip clay" style={{ gap: 4 }}>
-                        <RefreshCw size={10} /> Chore · {it.room}
-                      </span>
-                    )}
-                    {it.kind === 'task' && (
-                      <span className="chip fig">Task · {it.status === 'today' ? 'Today' : it.status === 'someday' ? 'Someday' : 'Dump'}</span>
-                    )}
-                    {it.kind !== 'list_item' && (
-                      <span className="chip num">{it.est_minutes}m</span>
-                    )}
-                    {it.due_date && (
-                      <span className="chip num">{it.due_date}</span>
-                    )}
-                    {it.recurrence_label && (
-                      <span className="chip">{it.recurrence_label}</span>
+                    aria-label="Toggle item"
+                  >
+                    {it._checked ? <Check size={11} strokeWidth={3} /> : null}
+                  </button>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <input
+                      className="input"
+                      style={{ padding: '6px 10px', fontSize: 14, marginBottom: 6 }}
+                      value={it.title}
+                      onChange={(e) =>
+                        updateReviewItem(it._key, (x) => ({ ...x, title: e.target.value }))
+                      }
+                    />
+                    <div className="task-chips" style={{ alignItems: 'center' }}>
+                      <select
+                        className="chip"
+                        aria-label="Item type"
+                        value={destValue}
+                        style={{
+                          cursor: 'pointer',
+                          padding: '2px 6px',
+                          fontSize: 11.5,
+                          appearance: 'auto',
+                        }}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          if (v.startsWith('list:')) {
+                            const lid = Number(v.slice(5));
+                            const list = (data.lists || []).find((l) => l.id === lid);
+                            updateReviewItem(it._key, (x) => ({
+                              ...x,
+                              kind: 'list_item',
+                              list_id: lid,
+                              list_name: list?.name || 'List',
+                            }));
+                          } else if (v === 'chore') {
+                            updateReviewItem(it._key, (x) => ({
+                              ...x,
+                              kind: 'chore',
+                              room: x.room || 'General',
+                              list_id: null,
+                              list_name: '',
+                            }));
+                          } else {
+                            updateReviewItem(it._key, (x) => ({
+                              ...x,
+                              kind: 'task',
+                              status: x.status || 'today',
+                              list_id: null,
+                              list_name: '',
+                            }));
+                          }
+                        }}
+                      >
+                        <option value="task">Task</option>
+                        <option value="chore">Chore</option>
+                        {(data.lists || []).map((l) => (
+                          <option key={l.id} value={`list:${l.id}`}>
+                            List · {l.name}
+                          </option>
+                        ))}
+                      </select>
+
+                      {it.kind === 'list_item' && (
+                        <span className="chip chambray">List · {it.list_name || 'List'}</span>
+                      )}
+                      {it.kind === 'chore' && (
+                        <span className="chip clay" style={{ gap: 4 }}>
+                          <RefreshCw size={10} /> Chore · {it.room || 'General'}
+                        </span>
+                      )}
+                      {it.kind === 'task' && (
+                        <span className="chip fig">
+                          {formatTaskScheduleLabel(it, data.today)}
+                        </span>
+                      )}
+
+                      <button
+                        type="button"
+                        className={`chip ${ownerChipClass(it.owner)}`}
+                        style={{ cursor: 'pointer' }}
+                        title="Tap to change owner"
+                        onClick={() =>
+                          updateReviewItem(it._key, (x) => ({ ...x, owner: nextOwner }))
+                        }
+                      >
+                        {ownerLabel(it.owner, settings)}
+                      </button>
+
+                      {it.kind === 'task' && (
+                        <input
+                          type="date"
+                          className="chip num"
+                          aria-label="Due date"
+                          value={it.due_date || ''}
+                          style={{
+                            border: '1px solid var(--hairline)',
+                            background: 'transparent',
+                            color: 'var(--ink-soft)',
+                            padding: '2px 6px',
+                            fontSize: 11.5,
+                            cursor: 'pointer',
+                          }}
+                          onChange={(e) =>
+                            updateReviewItem(it._key, (x) => ({
+                              ...x,
+                              due_date: e.target.value || null,
+                            }))
+                          }
+                        />
+                      )}
+
+                      {it.kind !== 'list_item' && (
+                        <span className="chip num">{it.est_minutes}m</span>
+                      )}
+                      {it.recurrence_label && (
+                        <span className="chip">{it.recurrence_label}</span>
+                      )}
+                    </div>
+                    {(it.subtasks || []).length > 0 && (
+                      <div
+                        style={{
+                          marginTop: 7,
+                          display: 'flex',
+                          flexWrap: 'wrap',
+                          gap: 5,
+                          alignItems: 'center',
+                        }}
+                      >
+                        <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>Steps:</span>
+                        {it.subtasks.map((st, sIdx) => (
+                          <span
+                            key={`${it._key}-st-${sIdx}`}
+                            className="chip"
+                            style={{ gap: 4, fontSize: 11.5, padding: '2px 7px' }}
+                          >
+                            {st}
+                            <button
+                              type="button"
+                              aria-label={`Remove step ${st}`}
+                              style={{
+                                background: 'none',
+                                border: 'none',
+                                padding: 0,
+                                margin: 0,
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                cursor: 'pointer',
+                                color: 'var(--ink-muted)',
+                              }}
+                              onClick={() =>
+                                updateReviewItem(it._key, (x) => ({
+                                  ...x,
+                                  subtasks: (x.subtasks || []).filter((_, i) => i !== sIdx),
+                                }))
+                              }
+                            >
+                              <X size={11} />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
                     )}
                   </div>
-                  {(it.subtasks || []).length > 0 && (
-                    <div style={{ marginTop: 6, fontSize: 12, color: 'var(--ink-muted)' }}>
-                      Steps: {it.subtasks.join(' · ')}
-                    </div>
-                  )}
                 </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </SheetModal>
 
