@@ -1,5 +1,5 @@
 name: "Linen — Daily Rhythm & Home"
-version: "1.0.0"
+version: "1.1.0"
 slug: "linen"
 description: "Calm, ADHD-friendly daily rhythm, tasks, flexible chores, routines, brain dump, and household lists PWA."
 url: "https://github.com/eblatner-arch/linen"
@@ -24,9 +24,11 @@ options:
   partner_member_name: "Partner"
   primary_notify_service: ""
   partner_notify_service: ""
+  app_url: ""
 schema:
   timezone: "str?"
   primary_member_name: "str?"
   partner_member_name: "str?"
   primary_notify_service: "str?"
   partner_notify_service: "str?"
+  app_url: "str?"

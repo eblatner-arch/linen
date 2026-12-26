@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Trash2 } from 'lucide-react';
+import { Bell, Send, Trash2 } from 'lucide-react';
 import { ConfirmModal, SheetModal } from './SheetModal.jsx';
 
 const WEEKDAYS = [
@@ -22,6 +22,7 @@ export default function ChoreModal({
   onCreate,
   onUpdate,
   onDelete,
+  onSendNudge,
 }) {
   const isEdit = Boolean(chore);
   const [title, setTitle] = useState('');
@@ -34,6 +35,9 @@ export default function ChoreModal({
   const [estMinutes, setEstMinutes] = useState(10);
   const [owner, setOwner] = useState('shared');
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [nudgeOpen, setNudgeOpen] = useState(false);
+  const [nudgeTarget, setNudgeTarget] = useState('partner');
+  const [nudgeMsg, setNudgeMsg] = useState('');
 
   const primaryName = settings?.primary_member_name || 'Me';
   const partnerName = settings?.partner_member_name || 'Partner';
@@ -62,6 +66,9 @@ export default function ChoreModal({
       setOwner('shared');
     }
     setConfirmDelete(false);
+    setNudgeOpen(false);
+    setNudgeTarget('partner');
+    setNudgeMsg(chore ? `Whenever you have a minute: ${chore.title}` : '');
   }, [open, chore]);
 
   const toggleDay = (d) => {
@@ -264,6 +271,69 @@ export default function ChoreModal({
               onChange={(e) => setNotes(e.target.value)}
             />
           </div>
+
+          {isEdit && onSendNudge && (
+            <div style={{ paddingTop: 2 }}>
+              <button
+                type="button"
+                className="btn btn-sm btn-soft"
+                onClick={() => setNudgeOpen((v) => !v)}
+              >
+                <Bell size={14} /> Send gentle nudge
+              </button>
+
+              {nudgeOpen && (
+                <div className="nudge-tray">
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                    <span className="field-label" style={{ margin: 0 }}>Send to</span>
+                    <div className="segmented">
+                      <button
+                        type="button"
+                        className={`seg-btn ${nudgeTarget === 'partner' ? 'active' : ''}`}
+                        style={{ padding: '3px 10px', fontSize: 12 }}
+                        onClick={() => setNudgeTarget('partner')}
+                      >
+                        {partnerName}
+                      </button>
+                      <button
+                        type="button"
+                        className={`seg-btn ${nudgeTarget === 'primary' ? 'active' : ''}`}
+                        style={{ padding: '3px 10px', fontSize: 12 }}
+                        onClick={() => setNudgeTarget('primary')}
+                      >
+                        {primaryName}
+                      </button>
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <input
+                      className="input"
+                      style={{ padding: '7px 11px', fontSize: 13.5 }}
+                      value={nudgeMsg}
+                      onChange={(e) => setNudgeMsg(e.target.value)}
+                      placeholder="Short gentle note…"
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-primary"
+                      disabled={!nudgeMsg.trim()}
+                      onClick={() => {
+                        onSendNudge({
+                          target: nudgeTarget,
+                          title: 'Linen',
+                          message: nudgeMsg.trim(),
+                          tab: 'chores',
+                        });
+                        setNudgeOpen(false);
+                      }}
+                    >
+                      <Send size={13} /> Send
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </form>
       </SheetModal>
 

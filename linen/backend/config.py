@@ -32,6 +32,7 @@ def get_runtime_options() -> dict[str, Any]:
         "partner_member_name": str(opts.get("partner_member_name") or "Partner").strip() or "Partner",
         "primary_notify_service": _clean_notify_service(str(opts.get("primary_notify_service") or "")),
         "partner_notify_service": _clean_notify_service(str(opts.get("partner_notify_service") or "")),
+        "app_url": str(opts.get("app_url") or "").strip().rstrip("/"),
     }
 
 

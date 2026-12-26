@@ -171,6 +171,17 @@ def init_db() -> None:
             "timezone": runtime["timezone"],
             "primary_notify_service": runtime["primary_notify_service"],
             "partner_notify_service": runtime["partner_notify_service"],
+            "notify_app_url": runtime["app_url"],
+            "notify_morning_enabled": "0",
+            "notify_morning_time": "08:30",
+            "notify_morning_target": "primary",
+            "notify_evening_enabled": "0",
+            "notify_evening_time": "20:30",
+            "notify_evening_target": "primary",
+            "notify_handoff_enabled": "0",
+            "notify_handoff_lists": "0",
+            "notify_last_morning_date": "",
+            "notify_last_evening_date": "",
             "theme": "light",
         }
         for k, v in defaults.items():

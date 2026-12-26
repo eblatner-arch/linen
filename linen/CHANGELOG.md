@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.0
+- Added customizable **Morning Check-In** and **Evening Wind-Down** scheduled reminders (toggle, local time picker, target recipient `Me` / `Partner` / `Both`, and live **Preview & Send** button).
+- Added **Household Handoff Alerts** for task/chore assignments and optional shared list additions.
+- Added tap-to-open **deep links** (`data.url` / `data.clickAction` + `?tab=` routing) on Home Assistant notifications via configurable `notify_app_url` (add-on option `app_url` or Settings UI).
+- Added customizable **Send gentle nudge** tray inside both Tasks and Chores modals with recipient picker and editable message.
+- Added live `service_override` / `app_url_override` support on the Settings notification test button.
+
 ## 1.0.0
 - Initial release of **Linen — Daily Rhythm & Home** as a Home Assistant OS add-on PWA.
 - Editorial Stationery UI (`Fraunces` + `DM Sans`) with Daylight & Evening Candlelight themes and zero-shame copy.

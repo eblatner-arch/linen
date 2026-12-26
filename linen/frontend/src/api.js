@@ -208,8 +208,17 @@ export const api = {
     request('/settings', { method: 'PATCH', body: JSON.stringify(payload) }),
   sendNudge: (payload) =>
     request('/notify/nudge', { method: 'POST', body: JSON.stringify(payload) }),
-  testNotify: (target) =>
-    request('/notify/test', { method: 'POST', body: JSON.stringify({ target }) }),
+  testNotify: (target, serviceOverride, appUrlOverride) =>
+    request('/notify/test', {
+      method: 'POST',
+      body: JSON.stringify({
+        target,
+        ...(serviceOverride !== undefined ? { service_override: serviceOverride } : {}),
+        ...(appUrlOverride !== undefined ? { app_url_override: appUrlOverride } : {}),
+      }),
+    }),
+  previewNotify: (kind, send = true) =>
+    request('/notify/preview', { method: 'POST', body: JSON.stringify({ kind, send }) }),
   clearSampleData: () =>
     request('/sample-data/clear', { method: 'POST' }),
   exportUrl: () => `${API_BASE}/export`,

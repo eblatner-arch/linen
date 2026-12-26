@@ -28,6 +28,7 @@ from .models import (
     ListPatch,
     MoveToListRequest,
     NotifyNudgeRequest,
+    NotifyPreviewRequest,
     NotifyTestRequest,
     PromoteChoreRequest,
     RoutineCreate,
@@ -43,8 +44,12 @@ from .models import (
 from .services import (
     EventBroker,
     build_bootstrap,
+    build_notification_url,
+    compose_evening_digest,
+    compose_morning_digest,
     compute_next_due_date,
     day_key_for_routine,
+    dispatch_to_target,
     enrich_chore,
     fetch_chores,
     fetch_lists,
@@ -54,7 +59,10 @@ from .services import (
     get_settings_dict,
     local_now,
     local_today,
+    maybe_send_handoff,
+    parse_hhmm,
     pick_one_suggestion,
+    run_scheduled_notifications_tick,
     send_ha_notification,
 )
 
@@ -62,13 +70,30 @@ broker = EventBroker()
 FRONTEND_DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
 
 
+async def _notification_loop() -> None:
+    while True:
+        try:
+            await run_scheduled_notifications_tick()
+        except Exception:
+            pass
+        await asyncio.sleep(30)
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     init_db()
-    yield
+    task = asyncio.create_task(_notification_loop())
+    try:
+        yield
+    finally:
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
 
 
-app = FastAPI(title="Linen — Daily Rhythm & Home", version="1.0.0", lifespan=lifespan)
+app = FastAPI(title="Linen — Daily Rhythm & Home", version="1.1.0", lifespan=lifespan)
 
 
 def _tz(conn) -> str:
@@ -177,7 +202,12 @@ async def create_task(body: TaskCreate) -> dict[str, Any]:
                     (tid, clean_sub, idx + 1),
                 )
         created = [t for t in fetch_tasks(conn) if t["id"] == tid][0]
+        settings = get_settings_dict(conn)
     await _emit("tasks")
+    try:
+        await maybe_send_handoff(settings, "task", created["title"], created["owner"], None, False, "today")
+    except Exception:
+        pass
     return created
 
 
@@ -247,7 +277,13 @@ async def update_task(task_id: int, body: TaskPatch) -> dict[str, Any]:
             (title, notes, status, is_top3, energy, est_minutes, owner, due_date, sort_order, completed_at, now_iso, task_id),
         )
         updated = [t for t in fetch_tasks(conn) if t["id"] == task_id][0]
+        prev_owner = existing["owner"]
+        settings = get_settings_dict(conn)
     await _emit("tasks")
+    try:
+        await maybe_send_handoff(settings, "task", updated["title"], updated["owner"], prev_owner, False, "today")
+    except Exception:
+        pass
     return updated
 
 
@@ -459,7 +495,12 @@ async def create_chore(body: ChoreCreate) -> dict[str, Any]:
         )
         row = conn.execute("SELECT * FROM chores WHERE id = ?", (cur.lastrowid,)).fetchone()
         chore = enrich_chore(row, tz_name)
+        settings = get_settings_dict(conn)
     await _emit("chores")
+    try:
+        await maybe_send_handoff(settings, "chore", chore["title"], chore["owner"], None, False, "chores")
+    except Exception:
+        pass
     return chore
 
 
@@ -510,7 +551,13 @@ async def update_chore(chore_id: int, body: ChorePatch) -> dict[str, Any]:
         )
         row = conn.execute("SELECT * FROM chores WHERE id = ?", (chore_id,)).fetchone()
         chore = enrich_chore(row, tz_name)
+        prev_owner = existing["owner"]
+        settings = get_settings_dict(conn)
     await _emit("chores")
+    try:
+        await maybe_send_handoff(settings, "chore", chore["title"], chore["owner"], prev_owner, False, "chores")
+    except Exception:
+        pass
     return chore
 
 
@@ -822,7 +869,8 @@ async def delete_list(list_id: int) -> dict[str, Any]:
 @app.post("/api/lists/{list_id}/items")
 async def add_list_item(list_id: int, body: ListItemCreate) -> dict[str, Any]:
     with get_conn() as conn:
-        if not conn.execute("SELECT id FROM lists WHERE id = ?", (list_id,)).fetchone():
+        list_row = conn.execute("SELECT id, name FROM lists WHERE id = ?", (list_id,)).fetchone()
+        if not list_row:
             raise HTTPException(status_code=404, detail="List not found")
         tz_name = _tz(conn)
         now_iso = local_now(tz_name).isoformat(timespec="seconds")
@@ -837,7 +885,12 @@ async def add_list_item(list_id: int, body: ListItemCreate) -> dict[str, Any]:
         )
         row = dict(conn.execute("SELECT * FROM list_items WHERE id = ?", (cur.lastrowid,)).fetchone())
         row["is_checked"] = bool(row["is_checked"])
+        settings = get_settings_dict(conn)
     await _emit("lists")
+    try:
+        await maybe_send_handoff(settings, list_row["name"], row["title"], row["owner"], None, True, "lists")
+    except Exception:
+        pass
     return row
 
 
@@ -955,11 +1008,19 @@ async def patch_settings(body: SettingsPatch) -> dict[str, str]:
         for k, v in data.items():
             if v is None:
                 continue
-            val = str(v).strip()
+            if isinstance(v, bool):
+                val = "1" if v else "0"
+            else:
+                val = str(v).strip()
             if k == "timezone":
                 val = validate_timezone(val)
             elif k.endswith("_notify_service") and val.startswith("notify."):
                 val = val[len("notify.") :]
+            elif k == "notify_app_url":
+                val = val.rstrip("/")
+            elif k in ("notify_morning_time", "notify_evening_time"):
+                h, m = parse_hhmm(val, (8, 30) if "morning" in k else (20, 30))
+                val = f"{h:02d}:{m:02d}"
             conn.execute(
                 "INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                 (k, val),
@@ -974,7 +1035,8 @@ async def notify_nudge(body: NotifyNudgeRequest) -> dict[str, Any]:
     with get_conn() as conn:
         s = get_settings_dict(conn)
     key = "partner_notify_service" if body.target == "partner" else "primary_notify_service"
-    return await send_ha_notification(s.get(key, ""), body.title, body.message)
+    url = build_notification_url(s.get("notify_app_url", ""), body.tab or "today")
+    return await send_ha_notification(s.get(key, ""), body.title, body.message, url=url, tag="linen-nudge")
 
 
 @app.post("/api/notify/test")
@@ -982,12 +1044,54 @@ async def notify_test(body: NotifyTestRequest) -> dict[str, Any]:
     with get_conn() as conn:
         s = get_settings_dict(conn)
     key = "partner_notify_service" if body.target == "partner" else "primary_notify_service"
+    svc = body.service_override if body.service_override is not None else s.get(key, "")
+    raw_url = body.app_url_override if body.app_url_override is not None else s.get("notify_app_url", "")
+    url = build_notification_url(raw_url, "today")
     name = s.get("partner_member_name", "Partner") if body.target == "partner" else s.get("primary_member_name", "Me")
     return await send_ha_notification(
-        s.get(key, ""),
+        svc,
         "Linen",
         f"Hi {name} — notifications from Linen are connected.",
+        url=url,
+        tag="linen-test",
     )
+
+
+@app.post("/api/notify/preview")
+async def notify_preview(body: NotifyPreviewRequest) -> dict[str, Any]:
+    with get_conn() as conn:
+        s = get_settings_dict(conn)
+        tz_name = s.get("timezone") or "America/New_York"
+        if body.kind == "morning":
+            digest = compose_morning_digest(conn, tz_name)
+            fallback_title = "Linen · Good morning"
+            fallback_msg = "Your plate looks clear today — enjoy the breathing room."
+            target = s.get("notify_morning_target", "primary")
+            tab = "today"
+            tag = "linen-morning"
+        else:
+            digest = compose_evening_digest(conn, tz_name)
+            fallback_title = "Linen · Evening wind-down"
+            fallback_msg = "All evening routine steps are already checked off."
+            target = s.get("notify_evening_target", "primary")
+            tab = "chores"
+            tag = "linen-evening"
+
+    title, message = digest if digest else (fallback_title, fallback_msg)
+    url = build_notification_url(s.get("notify_app_url", ""), tab)
+    results = (
+        await dispatch_to_target(s, target, title, message, tab=tab, tag=tag)
+        if body.send
+        else []
+    )
+    return {
+        "kind": body.kind,
+        "has_pending": digest is not None,
+        "title": title,
+        "message": message,
+        "url": url,
+        "results": results,
+    }
 
 
 @app.post("/api/sample-data/clear")

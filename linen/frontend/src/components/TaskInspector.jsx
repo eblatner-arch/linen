@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Bell, CalendarArrowUp, Check, Plus, Star, Timer, Trash2, X } from 'lucide-react';
+import { Bell, CalendarArrowUp, Check, Plus, Send, Star, Timer, Trash2, X } from 'lucide-react';
 import { SheetModal, ConfirmModal } from './SheetModal.jsx';
 
 export default function TaskInspector({
@@ -17,7 +17,7 @@ export default function TaskInspector({
   onToggleSubtask,
   onDeleteSubtask,
   onStartTimer,
-  onNudgePartner,
+  onSendNudge,
 }) {
   const isCreate = mode === 'create' || !task;
   const [title, setTitle] = useState('');
@@ -29,6 +29,9 @@ export default function TaskInspector({
   const [owner, setOwner] = useState('primary');
   const [newSub, setNewSub] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [nudgeOpen, setNudgeOpen] = useState(false);
+  const [nudgeTarget, setNudgeTarget] = useState('partner');
+  const [nudgeMsg, setNudgeMsg] = useState('');
 
   const primaryName = settings?.primary_member_name || 'Me';
   const partnerName = settings?.partner_member_name || 'Partner';
@@ -54,6 +57,9 @@ export default function TaskInspector({
     }
     setNewSub('');
     setConfirmDelete(false);
+    setNudgeOpen(false);
+    setNudgeTarget('partner');
+    setNudgeMsg(task ? `Quick heads up: ${task.title}` : '');
   }, [open, task, isCreate, defaultStatus]);
 
   const handleSave = (e) => {
@@ -272,11 +278,62 @@ export default function TaskInspector({
               <button
                 type="button"
                 className="btn btn-sm btn-soft"
-                onClick={() => onNudgePartner(task)}
+                onClick={() => setNudgeOpen((v) => !v)}
               >
-                <Bell size={14} /> Nudge {partnerName}
+                <Bell size={14} /> Send nudge
               </button>
             </div>
+
+            {nudgeOpen && (
+              <div className="nudge-tray">
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <span className="field-label" style={{ margin: 0 }}>Send gentle nudge to</span>
+                  <div className="segmented">
+                    <button
+                      type="button"
+                      className={`seg-btn ${nudgeTarget === 'partner' ? 'active' : ''}`}
+                      style={{ padding: '3px 10px', fontSize: 12 }}
+                      onClick={() => setNudgeTarget('partner')}
+                    >
+                      {partnerName}
+                    </button>
+                    <button
+                      type="button"
+                      className={`seg-btn ${nudgeTarget === 'primary' ? 'active' : ''}`}
+                      style={{ padding: '3px 10px', fontSize: 12 }}
+                      onClick={() => setNudgeTarget('primary')}
+                    >
+                      {primaryName}
+                    </button>
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <input
+                    className="input"
+                    style={{ padding: '7px 11px', fontSize: 13.5 }}
+                    value={nudgeMsg}
+                    onChange={(e) => setNudgeMsg(e.target.value)}
+                    placeholder="Short gentle note…"
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    disabled={!nudgeMsg.trim()}
+                    onClick={() => {
+                      onSendNudge({
+                        target: nudgeTarget,
+                        title: 'Linen',
+                        message: nudgeMsg.trim(),
+                        tab: 'today',
+                      });
+                      setNudgeOpen(false);
+                    }}
+                  >
+                    <Send size={13} /> Send
+                  </button>
+                </div>
+              </div>
+            )}
           </>
         )}
       </SheetModal>

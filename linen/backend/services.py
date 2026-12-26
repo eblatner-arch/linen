@@ -411,7 +411,79 @@ def pick_one_suggestion(
     return random.choice(top_tier)
 
 
-async def send_ha_notification(service_name: str, title: str, message: str) -> dict[str, Any]:
+def build_notification_url(app_url: str, tab: str | None = None) -> str | None:
+    clean = (app_url or "").strip().rstrip("/")
+    if not clean:
+        return None
+    if not (clean.startswith("https://") or clean.startswith("http://") or clean.startswith("/")):
+        return None
+    if tab and (clean.startswith("https://") or clean.startswith("http://")):
+        sep = "&" if "?" in clean else "?"
+        return f"{clean}{sep}tab={tab}"
+    return clean
+
+
+def parse_hhmm(val: str | None, fallback: tuple[int, int]) -> tuple[int, int]:
+    raw = (val or "").strip()
+    if ":" not in raw:
+        return fallback
+    parts = raw.split(":", 1)
+    try:
+        h, m = int(parts[0]), int(parts[1])
+        if 0 <= h <= 23 and 0 <= m <= 59:
+            return h, m
+    except ValueError:
+        pass
+    return fallback
+
+
+def compose_morning_digest(conn: sqlite3.Connection, tz_name: str) -> tuple[str, str] | None:
+    today_tasks = fetch_tasks(conn, status="today")
+    anchors = [t["title"] for t in today_tasks if t["is_top3"]][:3]
+    ready_chores = [c for c in fetch_chores(conn, tz_name) if c["freshness_state"] == "ready"]
+
+    if not today_tasks and not ready_chores:
+        return None
+
+    parts: list[str] = []
+    if anchors:
+        parts.append(f"Anchors: {', '.join(anchors)}")
+    elif today_tasks:
+        n = len(today_tasks)
+        parts.append(f"{n} gentle task{'s' if n != 1 else ''} on today's plate")
+
+    if ready_chores:
+        m = len(ready_chores)
+        parts.append(f"{m} home chore{'s' if m != 1 else ''} ready when you have a moment")
+
+    return "Linen · Good morning", " · ".join(parts) + "."
+
+
+def compose_evening_digest(conn: sqlite3.Connection, tz_name: str) -> tuple[str, str] | None:
+    routines = fetch_routines(conn, tz_name)
+    remaining: list[str] = []
+    for r in routines:
+        if r["time_of_day"] == "evening":
+            remaining.extend(s["title"] for s in r["steps"] if not s["is_done"])
+
+    if not remaining:
+        return None
+
+    preview = ", ".join(remaining[:3])
+    extra = f" (+{len(remaining) - 3} more)" if len(remaining) > 3 else ""
+    return (
+        "Linen · Evening wind-down",
+        f"{len(remaining)} step{'s' if len(remaining) != 1 else ''} left: {preview}{extra}.",
+    )
+
+
+async def send_ha_notification(
+    service_name: str,
+    title: str,
+    message: str,
+    url: str | None = None,
+    tag: str | None = None,
+) -> dict[str, Any]:
     clean = service_name.strip()
     if clean.startswith("notify."):
         clean = clean[len("notify.") :]
@@ -425,17 +497,177 @@ async def send_ha_notification(service_name: str, title: str, message: str) -> d
             "detail": "Home Assistant Supervisor API is unavailable in local dev mode.",
         }
 
-    url = f"http://supervisor/core/api/services/notify/{clean}"
+    ha_url = f"http://supervisor/core/api/services/notify/{clean}"
     headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
-    payload = {"title": title, "message": message}
+    payload: dict[str, Any] = {"title": title, "message": message}
+    data_block: dict[str, Any] = {"group": "linen"}
+    if url:
+        data_block["url"] = url
+        data_block["clickAction"] = url
+    if tag:
+        data_block["tag"] = tag
+    if len(data_block) > 1:
+        payload["data"] = data_block
+
     try:
         async with httpx.AsyncClient(timeout=8.0) as client:
-            resp = await client.post(url, headers=headers, json=payload)
+            resp = await client.post(ha_url, headers=headers, json=payload)
         if 200 <= resp.status_code < 300:
             return {"sent": True, "detail": f"Sent to {clean}"}
         return {"sent": False, "detail": f"HA returned HTTP {resp.status_code}"}
     except httpx.HTTPError as exc:
         return {"sent": False, "detail": f"Could not reach HA notify service: {exc}"}
+
+
+async def dispatch_to_target(
+    settings: dict[str, str],
+    target: str,
+    title: str,
+    message: str,
+    tab: str | None = "today",
+    tag: str | None = None,
+    dispatcher=None,
+) -> list[dict[str, Any]]:
+    send_fn = dispatcher or send_ha_notification
+    url = build_notification_url(settings.get("notify_app_url", ""), tab)
+    targets = ["primary", "partner"] if target == "both" else [target]
+    results: list[dict[str, Any]] = []
+    for who in targets:
+        key = "partner_notify_service" if who == "partner" else "primary_notify_service"
+        svc = (settings.get(key) or "").strip()
+        if not svc:
+            results.append({"target": who, "sent": False, "detail": f"No notify service set for {who}."})
+            continue
+        res = await send_fn(svc, title, message, url=url, tag=tag)
+        results.append({"target": who, **res})
+    return results
+
+
+async def maybe_send_handoff(
+    settings: dict[str, str],
+    kind_label: str,
+    item_title: str,
+    new_owner: str,
+    prev_owner: str | None = None,
+    is_list: bool = False,
+    tab: str = "today",
+    dispatcher=None,
+) -> list[dict[str, Any]]:
+    if settings.get("notify_handoff_enabled", "0") != "1":
+        return []
+
+    if is_list:
+        if settings.get("notify_handoff_lists", "0") != "1":
+            return []
+        return await dispatch_to_target(
+            settings,
+            "partner",
+            "Linen",
+            f"Added to {kind_label}: {item_title}",
+            tab=tab,
+            tag="linen-handoff-list",
+            dispatcher=dispatcher,
+        )
+
+    primary_name = settings.get("primary_member_name") or "Me"
+    partner_name = settings.get("partner_member_name") or "Partner"
+    if new_owner == "partner" and prev_owner != "partner":
+        return await dispatch_to_target(
+            settings,
+            "partner",
+            "Linen",
+            f"Assigned to {partner_name}: {item_title}",
+            tab=tab,
+            tag="linen-handoff",
+            dispatcher=dispatcher,
+        )
+    if new_owner == "primary" and prev_owner in ("partner", "shared"):
+        return await dispatch_to_target(
+            settings,
+            "primary",
+            "Linen",
+            f"Handed back to {primary_name}: {item_title}",
+            tab=tab,
+            tag="linen-handoff",
+            dispatcher=dispatcher,
+        )
+    return []
+
+
+async def run_scheduled_notifications_tick(
+    now_override: datetime | None = None,
+    dispatcher=None,
+) -> list[dict[str, Any]]:
+    from .db import get_conn
+
+    events: list[dict[str, Any]] = []
+    with get_conn() as conn:
+        settings = get_settings_dict(conn)
+        tz_name = settings.get("timezone") or "America/New_York"
+        now = now_override.astimezone(get_tz(tz_name)) if now_override else local_now(tz_name)
+        today_iso = now.date().isoformat()
+        now_mins = now.hour * 60 + now.minute
+
+        checks = [
+            (
+                "morning",
+                "notify_morning_enabled",
+                "notify_morning_time",
+                (8, 30),
+                "notify_morning_target",
+                "notify_last_morning_date",
+                "today",
+                "linen-morning",
+                compose_morning_digest,
+            ),
+            (
+                "evening",
+                "notify_evening_enabled",
+                "notify_evening_time",
+                (20, 30),
+                "notify_evening_target",
+                "notify_last_evening_date",
+                "chores",
+                "linen-evening",
+                compose_evening_digest,
+            ),
+        ]
+
+        pending_dispatches: list[tuple[str, str, str, str, str, str, str]] = []
+        for kind, en_key, tm_key, fallback_hm, tgt_key, last_key, tab, tag, composer in checks:
+            if settings.get(en_key, "0") != "1":
+                continue
+            if settings.get(last_key, "") == today_iso:
+                continue
+            sh, sm = parse_hhmm(settings.get(tm_key), fallback_hm)
+            sched_mins = sh * 60 + sm
+            if not (sched_mins <= now_mins < sched_mins + 15):
+                continue
+            conn.execute(
+                "INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (last_key, today_iso),
+            )
+            digest = composer(conn, tz_name)
+            if digest is None:
+                events.append({"kind": kind, "skipped": True, "reason": "nothing_pending"})
+                continue
+            title, message = digest
+            pending_dispatches.append(
+                (kind, settings.get(tgt_key, "primary"), title, message, tab, tag, last_key)
+            )
+
+    for kind, target, title, message, tab, tag, _last_key in pending_dispatches:
+        results = await dispatch_to_target(
+            settings,
+            target,
+            title,
+            message,
+            tab=tab,
+            tag=tag,
+            dispatcher=dispatcher,
+        )
+        events.append({"kind": kind, "title": title, "message": message, "results": results})
+    return events
 
 
 class EventBroker:

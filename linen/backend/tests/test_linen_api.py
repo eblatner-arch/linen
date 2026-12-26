@@ -212,3 +212,140 @@ def test_settings_focus_and_clear_sample(client):
     clr = client.post("/api/sample-data/clear").json()
     assert clr["cleared"]["tasks"] >= 1
     assert clr["cleared"]["chores"] >= 1
+
+
+def test_notification_url_and_payload(monkeypatch):
+    import asyncio
+    from linen.backend.services import build_notification_url, send_ha_notification
+
+    assert build_notification_url("", "today") is None
+    assert build_notification_url("https://tasks.example.com/", "chores") == "https://tasks.example.com?tab=chores"
+    assert build_notification_url("/6bd7b11a_linen/", "lists") == "/6bd7b11a_linen"
+    assert build_notification_url("invalid-url", "today") is None
+
+    captured = {}
+
+    class DummyResp:
+        status_code = 200
+
+    class DummyClient:
+        def __init__(self, *a, **kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def post(self, url, headers=None, json=None):
+            captured["url"] = url
+            captured["json"] = json
+            return DummyResp()
+
+    monkeypatch.setenv("SUPERVISOR_TOKEN", "fake-test-token")
+    import httpx
+    monkeypatch.setattr(httpx, "AsyncClient", DummyClient)
+
+    res = asyncio.run(
+        send_ha_notification(
+            "notify.mobile_app_phone",
+            "Linen",
+            "Gentle check-in",
+            url="https://tasks.example.com?tab=today",
+            tag="linen-morning",
+        )
+    )
+    assert res["sent"] is True
+    assert captured["url"].endswith("/notify/mobile_app_phone")
+    assert captured["json"]["data"]["url"] == "https://tasks.example.com?tab=today"
+    assert captured["json"]["data"]["clickAction"] == "https://tasks.example.com?tab=today"
+    assert captured["json"]["data"]["tag"] == "linen-morning"
+
+
+def test_notification_settings_preview_scheduler_and_handoff(client):
+    import asyncio
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from linen.backend.services import maybe_send_handoff, run_scheduled_notifications_tick
+
+    # Save customizable notification preferences
+    s = client.patch(
+        "/api/settings",
+        json={
+            "primary_notify_service": "mobile_app_primary",
+            "partner_notify_service": "mobile_app_partner",
+            "notify_app_url": "https://tasks.example.com/",
+            "notify_morning_enabled": True,
+            "notify_morning_time": "08:30",
+            "notify_morning_target": "both",
+            "notify_evening_enabled": True,
+            "notify_evening_time": "20:30",
+            "notify_evening_target": "primary",
+            "notify_handoff_enabled": True,
+            "notify_handoff_lists": True,
+        },
+    ).json()
+    assert s["notify_morning_enabled"] == "1"
+    assert s["notify_app_url"] == "https://tasks.example.com"
+    assert s["notify_morning_target"] == "both"
+
+    # Preview returns composed morning & evening digests without sending
+    pm = client.post("/api/notify/preview", json={"kind": "morning", "send": False}).json()
+    assert pm["has_pending"] is True
+    assert pm["url"] == "https://tasks.example.com?tab=today"
+    assert "Anchors:" in pm["message"]
+
+    pe = client.post("/api/notify/preview", json={"kind": "evening", "send": False}).json()
+    assert pe["has_pending"] is True
+    assert pe["url"] == "https://tasks.example.com?tab=chores"
+
+    sent_log = []
+
+    async def fake_dispatch(svc, title, message, url=None, tag=None):
+        sent_log.append((svc, title, message, url, tag))
+        return {"sent": True, "detail": "mocked"}
+
+    tz = ZoneInfo("America/New_York")
+
+    # Outside window (12:00 PM) -> sends nothing
+    asyncio.run(run_scheduled_notifications_tick(datetime(2026, 12, 26, 12, 0, tzinfo=tz), fake_dispatch))
+    assert sent_log == []
+
+    # Inside morning window (08:35 AM) -> sends to BOTH primary & partner
+    asyncio.run(run_scheduled_notifications_tick(datetime(2026, 12, 26, 8, 35, tzinfo=tz), fake_dispatch))
+    assert len(sent_log) == 2
+    assert {x[0] for x in sent_log} == {"mobile_app_primary", "mobile_app_partner"}
+    assert sent_log[0][3] == "https://tasks.example.com?tab=today"
+
+    # Same morning second tick -> deduplicated
+    asyncio.run(run_scheduled_notifications_tick(datetime(2026, 12, 26, 8, 40, tzinfo=tz), fake_dispatch))
+    assert len(sent_log) == 2
+
+    # Complete all evening routine steps -> evening reminder skips cleanly!
+    routines = client.get("/api/routines").json()
+    for r in routines:
+        if r["time_of_day"] == "evening":
+            for st in r["steps"]:
+                client.post(f"/api/routine-steps/{st['id']}/toggle")
+
+    events = asyncio.run(run_scheduled_notifications_tick(datetime(2026, 12, 26, 20, 32, tzinfo=tz), fake_dispatch))
+    assert events[0]["kind"] == "evening"
+    assert events[0]["skipped"] is True
+    assert len(sent_log) == 2
+
+    # Handoff logic: primary creating own task -> silent; assigning to partner -> pings partner
+    asyncio.run(maybe_send_handoff(s, "task", "Own task", "primary", None, False, "today", fake_dispatch))
+    assert len(sent_log) == 2
+
+    asyncio.run(maybe_send_handoff(s, "task", "Call plumber", "partner", "primary", False, "today", fake_dispatch))
+    assert len(sent_log) == 3
+    assert sent_log[-1][0] == "mobile_app_partner"
+
+    asyncio.run(maybe_send_handoff(s, "task", "Pick up flowers", "primary", "partner", False, "today", fake_dispatch))
+    assert len(sent_log) == 4
+    assert sent_log[-1][0] == "mobile_app_primary"
+
+    asyncio.run(maybe_send_handoff(s, "Groceries", "Berries", "shared", None, True, "lists", fake_dispatch))
+    assert len(sent_log) == 5
+    assert sent_log[-1][3] == "https://tasks.example.com?tab=lists"

@@ -74,9 +74,21 @@ function applyThemeAttr(mode) {
   if (meta) meta.setAttribute('content', isDark ? '#171413' : '#FAF7F2');
 }
 
+const VALID_TABS = new Set(['today', 'chores', 'dump', 'lists', 'settings']);
+
+function getInitialTab() {
+  try {
+    const param = new URLSearchParams(window.location.search).get('tab');
+    if (param && VALID_TABS.has(param)) return param;
+  } catch {
+    // ignore
+  }
+  return 'today';
+}
+
 export default function App() {
   const [data, setData] = useState(() => loadPersistedBootstrap() || EMPTY_DATA);
-  const [tab, setTab] = useState('today');
+  const [tab, setTab] = useState(getInitialTab);
   const [ownerFilter, setOwnerFilter] = useState('all');
   const [energyFilter, setEnergyFilter] = useState('all');
   const [themeMode, setThemeMode] = useState(() => {
@@ -609,24 +621,36 @@ export default function App() {
     }
   };
 
-  const handleTestNotify = async (target) => {
+  const handleTestNotify = async (target, serviceOverride, appUrlOverride) => {
     try {
-      const res = await api.testNotify(target);
+      const res = await api.testNotify(target, serviceOverride, appUrlOverride);
       pushToast(res.sent ? 'Test notification sent!' : res.detail);
     } catch (err) {
       pushToast(err.message);
     }
   };
 
-  const handleNudgePartner = async (task) => {
-    const partnerName = data.settings?.partner_member_name || 'Partner';
+  const handlePreviewNotify = async (kind) => {
     try {
-      const res = await api.sendNudge({
-        target: 'partner',
-        title: 'Linen',
-        message: `Quick heads up: ${task.title}`,
-      });
-      pushToast(res.sent ? `Gentle nudge sent to ${partnerName}` : res.detail);
+      const res = await api.previewNotify(kind, true);
+      const sentAny = (res.results || []).some((r) => r.sent);
+      const firstErr = (res.results || []).find((r) => !r.sent)?.detail;
+      pushToast(sentAny ? `Sent ${kind} preview` : firstErr || `Preview composed`);
+      return res;
+    } catch (err) {
+      pushToast(err.message);
+      return null;
+    }
+  };
+
+  const handleSendNudge = async ({ target, title = 'Linen', message, tab: nudgeTab = 'today' }) => {
+    const whoName =
+      target === 'partner'
+        ? data.settings?.partner_member_name || 'Partner'
+        : data.settings?.primary_member_name || 'Me';
+    try {
+      const res = await api.sendNudge({ target, title, message, tab: nudgeTab });
+      pushToast(res.sent ? `Gentle nudge sent to ${whoName}` : res.detail);
     } catch (err) {
       pushToast(err.message);
     }
@@ -815,6 +839,7 @@ export default function App() {
             onChangeTheme={handleChangeTheme}
             onSaveSettings={handleSaveSettings}
             onTestNotify={handleTestNotify}
+            onPreviewNotify={handlePreviewNotify}
             onClearSamples={handleClearSamples}
           />
         )}
@@ -880,7 +905,7 @@ export default function App() {
         onToggleSubtask={handleToggleSubtask}
         onDeleteSubtask={handleDeleteSubtask}
         onStartTimer={(t) => startTimerForTarget({ ...t, kind: 'task' }, true)}
-        onNudgePartner={handleNudgePartner}
+        onSendNudge={handleSendNudge}
       />
 
       <ChoreModal
@@ -891,6 +916,7 @@ export default function App() {
         onCreate={handleCreateChore}
         onUpdate={handleUpdateChore}
         onDelete={handleDeleteChore}
+        onSendNudge={handleSendNudge}
       />
 
       <FocusTimerModal

@@ -160,12 +160,25 @@ class FocusSessionPatch(BaseModel):
     ended: bool | None = None
 
 
+NotifyTarget = Literal["primary", "partner", "both"]
+AppTab = Literal["today", "chores", "dump", "lists"]
+
+
 class SettingsPatch(BaseModel):
     primary_member_name: str | None = Field(default=None, min_length=1, max_length=40)
     partner_member_name: str | None = Field(default=None, min_length=1, max_length=40)
     timezone: str | None = None
     primary_notify_service: str | None = None
     partner_notify_service: str | None = None
+    notify_app_url: str | None = None
+    notify_morning_enabled: bool | None = None
+    notify_morning_time: str | None = None
+    notify_morning_target: NotifyTarget | None = None
+    notify_evening_enabled: bool | None = None
+    notify_evening_time: str | None = None
+    notify_evening_target: NotifyTarget | None = None
+    notify_handoff_enabled: bool | None = None
+    notify_handoff_lists: bool | None = None
     theme: Literal["light", "dark", "auto"] | None = None
 
 
@@ -173,7 +186,15 @@ class NotifyNudgeRequest(BaseModel):
     target: Literal["primary", "partner"] = "partner"
     title: str = Field(default="Linen", max_length=120)
     message: str = Field(..., min_length=1, max_length=500)
+    tab: AppTab | None = "today"
 
 
 class NotifyTestRequest(BaseModel):
     target: Literal["primary", "partner"] = "primary"
+    service_override: str | None = None
+    app_url_override: str | None = None
+
+
+class NotifyPreviewRequest(BaseModel):
+    kind: Literal["morning", "evening"]
+    send: bool = True
