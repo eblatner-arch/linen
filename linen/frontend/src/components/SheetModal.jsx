@@ -21,7 +21,9 @@ export function SheetModal({ open, onClose, title, children, footer, maxWidth })
       if (!vv) return;
       setVp({
         height: Math.round(vv.height),
+        width: Math.round(vv.width),
         offsetTop: Math.round(vv.offsetTop),
+        offsetLeft: Math.round(vv.offsetLeft),
         keyboardOpen: window.innerHeight - vv.height > 120,
       });
     };
@@ -52,7 +54,18 @@ export function SheetModal({ open, onClose, title, children, footer, maxWidth })
   return (
     <div
       className={`modal-backdrop${vp?.keyboardOpen ? ' keyboard-open' : ''}`}
-      style={vp ? { top: `${vp.offsetTop}px`, height: `${vp.height}px`, bottom: 'auto' } : undefined}
+      style={
+        vp
+          ? {
+              top: `${vp.offsetTop}px`,
+              left: `${vp.offsetLeft}px`,
+              width: `${vp.width}px`,
+              height: `${vp.height}px`,
+              right: 'auto',
+              bottom: 'auto',
+            }
+          : undefined
+      }
       onMouseDown={(e) => e.target === e.currentTarget && onClose?.()}
     >
       <div

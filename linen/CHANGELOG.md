@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.7.1
+- Fixed duplicate repeating tasks created when unchecking/re-checking or editing a completed repeating task: Linen now tracks `spawned_task_id`, cleans up the spawned future copy when a task is unchecked, and guards against duplicate future occurrences.
+- Removed the Web Audio check-off tick sound (`playTickTap`) so checking off items never beeps through the iPhone media channel while on silent mode. (Focus Timer chimes remain optional inside the timer.)
+- Fixed iOS auto-zooming and modal right-edge clipping when adding an item by enforcing `16px` input font sizes on mobile and syncing `visualViewport` `left`/`width` in `SheetModal`.
+
 ## 1.7.0
 - Added a dedicated **Tasks** tab (**Today** · **Tasks** · **Home** · **Dump** · **Lists**) grouping all open tasks into **Today**, **Tomorrow**, **This Week**, **Later**, and **Someday**, plus a collapsible **Completed** tray.
 - Moved the mobile quick-add **`+`** button to a floating bottom-right button above the 5-tab dock for effortless thumb reach.

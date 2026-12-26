@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     owner TEXT NOT NULL DEFAULT 'primary' CHECK(owner IN ('primary','partner','shared')),
     due_date TEXT,
     recurrence_json TEXT,
+    spawned_task_id INTEGER,
     sort_order INTEGER NOT NULL DEFAULT 0,
     completed_at TEXT,
     created_at TEXT NOT NULL,
@@ -189,6 +190,8 @@ def init_db() -> None:
             conn.execute("ALTER TABLE tasks ADD COLUMN recurrence_json TEXT")
         if "is_essential" not in task_cols:
             conn.execute("ALTER TABLE tasks ADD COLUMN is_essential INTEGER NOT NULL DEFAULT 0")
+        if "spawned_task_id" not in task_cols:
+            conn.execute("ALTER TABLE tasks ADD COLUMN spawned_task_id INTEGER")
 
         chore_cols = {
             row["name"] for row in conn.execute("PRAGMA table_info(chores)").fetchall()

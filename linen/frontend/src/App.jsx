@@ -12,7 +12,7 @@ import {
   Timer,
 } from 'lucide-react';
 import { api, loadPersistedBootstrap, warmUp } from './api.js';
-import { playSoftChime, playTickTap } from './sound.js';
+import { playSoftChime } from './sound.js';
 import TodayView from './views/TodayView.jsx';
 import TasksView from './views/TasksView.jsx';
 import ChoresView from './views/ChoresView.jsx';
@@ -265,7 +265,6 @@ export default function App() {
 
   const handleToggleTaskDone = async (task) => {
     const nextStatus = task.status === 'done' ? 'today' : 'done';
-    if (nextStatus === 'done') playTickTap();
     setData((prev) => ({
       ...prev,
       tasks: prev.tasks.map((t) =>
@@ -464,7 +463,6 @@ export default function App() {
 
   // ---------- Chores & Routines ----------
   const handleCompleteChore = async (chore) => {
-    playTickTap();
     try {
       const actor = data.current_user?.member || (ownerFilter === 'partner' ? 'partner' : 'primary');
       await api.completeChore(chore.id, actor);
@@ -536,7 +534,6 @@ export default function App() {
 
   const handleToggleRoutineStep = async (routineId, step) => {
     const nextDone = !step.is_done;
-    if (nextDone) playTickTap();
     setData((prev) => ({
       ...prev,
       routines: prev.routines.map((r) => {

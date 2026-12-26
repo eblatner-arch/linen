@@ -1314,6 +1314,20 @@ select:focus-visible {
     display: none;
   }
 
+  .modal-backdrop.keyboard-open .modal-sheet {
+    width: 100%;
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  }
+
+  /* Prevent iOS Safari / PWA auto-zoom when focusing inputs */
+  .input,
+  .textarea,
+  .select,
+  .inline-add input,
+  .dump-textarea {
+    font-size: 16px;
+  }
+
   .mobile-dock {
     display: grid;
     grid-template-columns: repeat(5, minmax(0, 1fr));

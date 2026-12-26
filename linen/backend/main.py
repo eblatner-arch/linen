@@ -123,7 +123,7 @@ async def lifespan(_app: FastAPI):
             pass
 
 
-app = FastAPI(title="Linen — Daily Rhythm & Home", version="1.7.0", lifespan=lifespan)
+app = FastAPI(title="Linen — Daily Rhythm & Home", version="1.7.1", lifespan=lifespan)
 
 
 def _current_user(request: Request, settings: dict[str, str]) -> dict[str, Any]:
@@ -333,6 +333,19 @@ async def update_task(task_id: int, body: TaskPatch, request: Request) -> dict[s
             (title, notes, status, is_top3, is_essential, energy, est_minutes, owner, due_date, rec_json, sort_order, completed_at, now_iso, task_id),
         )
 
+        # When unchecking a completed task, remove its still-open spawned duplicate
+        prev_spawned_id = existing["spawned_task_id"]
+        if existing["status"] == "done" and status != "done" and prev_spawned_id:
+            conn.execute(
+                "DELETE FROM tasks WHERE id = ? AND status != 'done'",
+                (prev_spawned_id,),
+            )
+            conn.execute(
+                "UPDATE tasks SET spawned_task_id = NULL WHERE id = ?",
+                (task_id,),
+            )
+            prev_spawned_id = None
+
         # Auto-spawn next occurrence when a repeating task transitions to done
         spawned_id = None
         if status == "done" and existing["status"] != "done" and rec_json:
@@ -342,25 +355,45 @@ async def update_task(task_id: int, body: TaskPatch, request: Request) -> dict[s
                 rec_parsed = None
             if rec_parsed:
                 next_due = compute_next_occurrence(rec_parsed, local_today(tz_name), inclusive=False)
-                max_sort = conn.execute(
-                    "SELECT COALESCE(MAX(sort_order), 0) AS m FROM tasks WHERE status = 'today'"
-                ).fetchone()["m"]
-                cur_next = conn.execute(
-                    """INSERT INTO tasks
-                       (title, notes, status, is_top3, is_essential, energy, est_minutes, owner, due_date, recurrence_json, sort_order, created_at, updated_at, is_sample)
-                       VALUES (?, ?, 'today', 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)""",
-                    (title, notes, is_essential, energy, est_minutes, owner, next_due.isoformat(), rec_json, int(max_sort) + 1, now_iso, now_iso),
-                )
-                spawned_id = cur_next.lastrowid
-                orig_subs = conn.execute(
-                    "SELECT title, sort_order FROM subtasks WHERE task_id = ? ORDER BY sort_order ASC, id ASC",
-                    (task_id,),
-                ).fetchall()
-                for s in orig_subs:
-                    conn.execute(
-                        "INSERT INTO subtasks(task_id, title, is_done, sort_order) VALUES (?, ?, 0, ?)",
-                        (spawned_id, s["title"], s["sort_order"]),
+                next_due_str = next_due.isoformat()
+                # Guard against duplicates (existing open spawn or identical open task)
+                existing_open = None
+                if prev_spawned_id:
+                    existing_open = conn.execute(
+                        "SELECT id FROM tasks WHERE id = ? AND status != 'done'",
+                        (prev_spawned_id,),
+                    ).fetchone()
+                if not existing_open:
+                    existing_open = conn.execute(
+                        """SELECT id FROM tasks
+                           WHERE status != 'done' AND lower(title) = lower(?) AND due_date = ? AND recurrence_json = ?
+                           LIMIT 1""",
+                        (title, next_due_str, rec_json),
+                    ).fetchone()
+                if not existing_open:
+                    max_sort = conn.execute(
+                        "SELECT COALESCE(MAX(sort_order), 0) AS m FROM tasks WHERE status = 'today'"
+                    ).fetchone()["m"]
+                    cur_next = conn.execute(
+                        """INSERT INTO tasks
+                           (title, notes, status, is_top3, is_essential, energy, est_minutes, owner, due_date, recurrence_json, sort_order, created_at, updated_at, is_sample)
+                           VALUES (?, ?, 'today', 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)""",
+                        (title, notes, is_essential, energy, est_minutes, owner, next_due_str, rec_json, int(max_sort) + 1, now_iso, now_iso),
                     )
+                    spawned_id = cur_next.lastrowid
+                    conn.execute(
+                        "UPDATE tasks SET spawned_task_id = ? WHERE id = ?",
+                        (spawned_id, task_id),
+                    )
+                    orig_subs = conn.execute(
+                        "SELECT title, sort_order FROM subtasks WHERE task_id = ? ORDER BY sort_order ASC, id ASC",
+                        (task_id,),
+                    ).fetchall()
+                    for s in orig_subs:
+                        conn.execute(
+                            "INSERT INTO subtasks(task_id, title, is_done, sort_order) VALUES (?, ?, 0, ?)",
+                            (spawned_id, s["title"], s["sort_order"]),
+                        )
 
         updated = [t for t in fetch_tasks(conn) if t["id"] == task_id][0]
         if spawned_id is not None:

@@ -1023,3 +1023,35 @@ def test_custom_rooms_settings_rename_and_gemini_context(client, monkeypatch):
     assert "Mudroom" in captured_contexts[-1]["rooms"]
 
     client.patch("/api/settings", json={"clear_gemini_api_key": True})
+
+
+def test_repeating_task_uncheck_cleans_spawned_duplicate(client):
+    rec = {"mode": "after_completion", "interval": 3, "unit": "days"}
+    t = client.post(
+        "/api/tasks",
+        json={"title": "Water fern", "status": "today", "recurrence": rec},
+    ).json()
+
+    # 1. Completing spawns exactly 1 future occurrence
+    done1 = client.patch(f"/api/tasks/{t['id']}", json={"status": "done"}).json()
+    spawn_id = done1["next_task_id"]
+    open_after_done = [x for x in client.get("/api/tasks").json() if x["title"] == "Water fern" and x["status"] != "done"]
+    assert len(open_after_done) == 1
+    assert open_after_done[0]["id"] == spawn_id
+
+    # 2. Unchecking removes the still-open spawned duplicate
+    client.patch(f"/api/tasks/{t['id']}", json={"status": "today"})
+    open_after_uncheck = [x for x in client.get("/api/tasks").json() if x["title"] == "Water fern" and x["status"] != "done"]
+    assert len(open_after_uncheck) == 1
+    assert open_after_uncheck[0]["id"] == t["id"]
+
+    # 3. Re-completing spawns cleanly with zero accumulation
+    client.patch(f"/api/tasks/{t['id']}", json={"status": "done"})
+    open_after_redone = [x for x in client.get("/api/tasks").json() if x["title"] == "Water fern" and x["status"] != "done"]
+    assert len(open_after_redone) == 1
+
+    # 4. Completing again while an identical open future copy already exists does not duplicate
+    client.patch(f"/api/tasks/{t['id']}", json={"status": "today"})
+    client.patch(f"/api/tasks/{t['id']}", json={"status": "done"})
+    open_final = [x for x in client.get("/api/tasks").json() if x["title"] == "Water fern" and x["status"] != "done"]
+    assert len(open_final) == 1
