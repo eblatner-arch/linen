@@ -180,7 +180,8 @@ export default function SettingsView({
   };
 
   const handlePreview = async (kind) => {
-    const res = await onPreviewNotify(kind);
+    const targetOverride = kind === 'morning' ? morningTarget : eveningTarget;
+    const res = await onPreviewNotify(kind, targetOverride);
     if (res) {
       setPreviewInfo((prev) => ({ ...prev, [kind]: res }));
     }
@@ -524,7 +525,7 @@ export default function SettingsView({
                   <div>
                     <div className="notify-rule-title">Morning Check-In</div>
                     <div className="notify-rule-desc">
-                      Shares today’s Top 3 anchors &amp; ready chores — skips if your plate is clear.
+                      Highlights today’s specific tasks &amp; ready chores for this person — skips if clear.
                     </div>
                   </div>
                   <button
@@ -542,13 +543,13 @@ export default function SettingsView({
                     className="input"
                     style={{ width: 130, padding: '6px 10px' }}
                     value={morningTime}
-                    onChange={(e) => setMorningTime(e.target.value)}
+                    onChange={(e) => quickToggle('notify_morning_time', e.target.value, setMorningTime)}
                   />
                   <select
                     className="select"
                     style={{ width: 'auto', minWidth: 120, padding: '6px 10px' }}
                     value={morningTarget}
-                    onChange={(e) => setMorningTarget(e.target.value)}
+                    onChange={(e) => quickToggle('notify_morning_target', e.target.value, setMorningTarget)}
                   >
                     <option value="primary">{primaryName}</option>
                     <option value="partner">{partnerName}</option>
@@ -576,7 +577,7 @@ export default function SettingsView({
                   <div>
                     <div className="notify-rule-title">Evening Wind-Down</div>
                     <div className="notify-rule-desc">
-                      Gentle nudge only if evening routine steps are still unchecked.
+                      Bedtime safety net for unfinished evening essentials &amp; routines — skips if all done.
                     </div>
                   </div>
                   <button
@@ -594,13 +595,13 @@ export default function SettingsView({
                     className="input"
                     style={{ width: 130, padding: '6px 10px' }}
                     value={eveningTime}
-                    onChange={(e) => setEveningTime(e.target.value)}
+                    onChange={(e) => quickToggle('notify_evening_time', e.target.value, setEveningTime)}
                   />
                   <select
                     className="select"
                     style={{ width: 'auto', minWidth: 120, padding: '6px 10px' }}
                     value={eveningTarget}
-                    onChange={(e) => setEveningTarget(e.target.value)}
+                    onChange={(e) => quickToggle('notify_evening_target', e.target.value, setEveningTarget)}
                   >
                     <option value="primary">{primaryName}</option>
                     <option value="partner">{partnerName}</option>

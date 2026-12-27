@@ -125,7 +125,7 @@ async def lifespan(_app: FastAPI):
             pass
 
 
-app = FastAPI(title="Linen — Daily Rhythm & Home", version="1.8.0", lifespan=lifespan)
+app = FastAPI(title="Linen — Daily Rhythm & Home", version="1.8.1", lifespan=lifespan)
 
 
 def _current_user(request: Request, settings: dict[str, str]) -> dict[str, Any]:
@@ -1649,14 +1649,14 @@ async def notify_preview(body: NotifyPreviewRequest) -> dict[str, Any]:
         s = get_settings_dict(conn)
         tz_name = s.get("timezone") or "America/New_York"
         if body.kind == "morning":
-            target = s.get("notify_morning_target", "primary")
+            target = body.target_override or s.get("notify_morning_target", "primary")
             digest = compose_morning_digest(conn, tz_name, target=target)
             fallback_title = "Linen · Good morning"
             fallback_msg = "Your plate looks clear today — enjoy the breathing room."
             tab = "today"
             tag = "linen-morning"
         else:
-            target = s.get("notify_evening_target", "primary")
+            target = body.target_override or s.get("notify_evening_target", "primary")
             digest = compose_evening_digest(conn, tz_name, target=target)
             fallback_title = "Linen · Evening wind-down"
             fallback_msg = "Everything for tonight is already checked off."

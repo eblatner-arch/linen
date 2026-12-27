@@ -890,12 +890,17 @@ async def dispatch_to_target(
             res = await send_fn(svc, title, message, url=url, tag=tag)
             results.append({"channel": "ha", "target": who, **res})
         elif not push_results:
+            who_name = (
+                settings.get("partner_member_name", "Partner")
+                if who == "partner"
+                else settings.get("primary_member_name", "Me")
+            )
             results.append(
                 {
                     "channel": "none",
                     "target": who,
                     "sent": False,
-                    "detail": f"No PWA device or HA notify service set for {who}.",
+                    "detail": f"No PWA device or HA notify service set for {who_name}.",
                 }
             )
     return results

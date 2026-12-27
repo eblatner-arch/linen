@@ -1161,3 +1161,12 @@ def test_essential_time_and_smart_morning_evening_digests(client):
     spawned = next(t for t in client.get("/api/tasks").json() if t["id"] == done["next_task_id"])
     assert spawned["is_essential"] is True
     assert spawned["essential_time"] == "morning"
+
+    # Verify /api/notify/preview honors target_override over saved setting
+    client.patch("/api/settings", json={"notify_morning_target": "primary"})
+    p_override = client.post(
+        "/api/notify/preview",
+        json={"kind": "morning", "send": False, "target_override": "partner"},
+    ).json()
+    assert "Wash car" in p_override["message"]
+    assert "Call dentist" not in p_override["message"]

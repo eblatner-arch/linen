@@ -250,6 +250,7 @@ class NotifyTestRequest(BaseModel):
 class NotifyPreviewRequest(BaseModel):
     kind: Literal["morning", "evening"]
     send: bool = True
+    target_override: NotifyTarget | None = None
 
 
 class PushKeys(BaseModel):

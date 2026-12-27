@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.8.1
+- Fixed **Send preview** ignoring an unsaved person selection in the Morning/Evening reminder dropdowns by passing `target_override` and auto-saving reminder person/time changes immediately.
+- Notification error messages now show the member's real name (e.g., `No PWA device or HA notify service set for Marie.`) instead of internal `"primary"` / `"partner"`.
+- Updated Morning Check-In and Evening Wind-Down descriptions in Settings to match `v1.8.0`.
+
 ## 1.8.0
 - **Morning / Evening / Anytime Essentials:** Split **Essential** items by time of day so night-time essentials stay out of your morning briefing and morning essentials stay out of your bedtime ping.
 - **Smarter, person-aware notifications:**

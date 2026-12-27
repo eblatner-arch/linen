@@ -771,9 +771,9 @@ export default function App() {
     }
   };
 
-  const handlePreviewNotify = async (kind) => {
+  const handlePreviewNotify = async (kind, targetOverride) => {
     try {
-      const res = await api.previewNotify(kind, true);
+      const res = await api.previewNotify(kind, true, targetOverride);
       const sentAny = (res.results || []).some((r) => r.sent);
       const firstErr = (res.results || []).find((r) => !r.sent)?.detail;
       pushToast(sentAny ? `Sent ${kind} preview` : firstErr || `Preview composed`);

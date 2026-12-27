@@ -218,8 +218,15 @@ export const api = {
         ...(appUrlOverride !== undefined ? { app_url_override: appUrlOverride } : {}),
       }),
     }),
-  previewNotify: (kind, send = true) =>
-    request('/notify/preview', { method: 'POST', body: JSON.stringify({ kind, send }) }),
+  previewNotify: (kind, send = true, targetOverride) =>
+    request('/notify/preview', {
+      method: 'POST',
+      body: JSON.stringify({
+        kind,
+        send,
+        ...(targetOverride ? { target_override: targetOverride } : {}),
+      }),
+    }),
   getPushPublicKey: () => request('/push/public-key'),
   getPushSubscriptions: () => request('/push/subscriptions'),
   subscribePush: (payload) =>
