@@ -1063,6 +1063,7 @@ export default function App() {
         mode={inspector.mode}
         task={inspectorTask}
         defaultStatus={inspector.defaultStatus}
+        todayStr={data.today}
         rooms={data.rooms || []}
         lists={data.lists || []}
         settings={data.settings}

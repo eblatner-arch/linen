@@ -86,7 +86,11 @@ function TaskRow({
             {task.is_essential ? (
               <span className="chip sage" style={{ gap: 4 }}>
                 <Heart size={10} fill="currentColor" />
-                Essential
+                {task.essential_time === 'morning'
+                  ? 'Essential · Morning'
+                  : task.essential_time === 'evening'
+                    ? 'Essential · Evening'
+                    : 'Essential'}
               </span>
             ) : (
               <span className="chip" style={{ gap: 5 }}>
@@ -205,7 +209,11 @@ function ChoreRow({
             {chore.is_essential ? (
               <span className="chip sage" style={{ gap: 4 }}>
                 <Heart size={10} fill="currentColor" />
-                Essential
+                {chore.essential_time === 'morning'
+                  ? 'Essential · Morning'
+                  : chore.essential_time === 'evening'
+                    ? 'Essential · Evening'
+                    : 'Essential'}
               </span>
             ) : (
               <span className="chip" style={{ gap: 5 }}>

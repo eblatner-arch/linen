@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.8.0
+- **Morning / Evening / Anytime Essentials:** Split **Essential** items by time of day so night-time essentials stay out of your morning briefing and morning essentials stay out of your bedtime ping.
+- **Smarter, person-aware notifications:**
+  - **Morning digest** now filters strictly to today (`due_date <= today`) and the target person (`+ Shared`), leading with specific easy-to-forget **one-off tasks and ready home chores by name** instead of essentials (showing Morning/Anytime essentials only as a quiet tail count).
+  - **Evening digest** acts as a bedtime safety net for unfinished **Evening Essentials**, **Evening Routine steps**, and open **Anytime Essentials** (excluding morning essentials).
+- **Clearer Anchor pre-pinning:** Future-dated tasks now show **`Pre-pin as Anchor`** / **`Pre-pinned for <date>`** inside the task editor so it's unmistakable how to stage tomorrow's focus ahead of time.
+
 ## 1.7.5
 - Made **Essential** mutually exclusive with **Low / Steady / Focus** energy levels in a single **Energy / Priority** row inside Task and Chore forms (removing the separate toggle button).
 - Hidden redundant energy chips on **Essential** items across **Today**, **Tasks**, and **Pick One For Me** — Essential items now always stay visible under any energy filter (`All`, `Low`, `Steady`, `Focus`) and in **Pick One For Me**.

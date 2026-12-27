@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     status TEXT NOT NULL DEFAULT 'today' CHECK(status IN ('today','inbox','someday','done')),
     is_top3 INTEGER NOT NULL DEFAULT 0,
     is_essential INTEGER NOT NULL DEFAULT 0,
+    essential_time TEXT NOT NULL DEFAULT 'anytime' CHECK(essential_time IN ('anytime','morning','evening')),
     energy TEXT NOT NULL DEFAULT 'medium' CHECK(energy IN ('low','medium','high')),
     est_minutes INTEGER DEFAULT 15,
     owner TEXT NOT NULL DEFAULT 'primary' CHECK(owner IN ('primary','partner','shared')),
@@ -63,6 +64,7 @@ CREATE TABLE IF NOT EXISTS chores (
     recurrence_json TEXT,
     is_top3 INTEGER NOT NULL DEFAULT 0,
     is_essential INTEGER NOT NULL DEFAULT 0,
+    essential_time TEXT NOT NULL DEFAULT 'anytime' CHECK(essential_time IN ('anytime','morning','evening')),
     is_active INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL,
     is_sample INTEGER NOT NULL DEFAULT 0
@@ -190,6 +192,8 @@ def init_db() -> None:
             conn.execute("ALTER TABLE tasks ADD COLUMN recurrence_json TEXT")
         if "is_essential" not in task_cols:
             conn.execute("ALTER TABLE tasks ADD COLUMN is_essential INTEGER NOT NULL DEFAULT 0")
+        if "essential_time" not in task_cols:
+            conn.execute("ALTER TABLE tasks ADD COLUMN essential_time TEXT NOT NULL DEFAULT 'anytime'")
         if "spawned_task_id" not in task_cols:
             conn.execute("ALTER TABLE tasks ADD COLUMN spawned_task_id INTEGER")
 
@@ -202,6 +206,8 @@ def init_db() -> None:
             conn.execute("ALTER TABLE chores ADD COLUMN recurrence_json TEXT")
         if "is_essential" not in chore_cols:
             conn.execute("ALTER TABLE chores ADD COLUMN is_essential INTEGER NOT NULL DEFAULT 0")
+        if "essential_time" not in chore_cols:
+            conn.execute("ALTER TABLE chores ADD COLUMN essential_time TEXT NOT NULL DEFAULT 'anytime'")
 
         runtime = get_runtime_options()
         defaults = {

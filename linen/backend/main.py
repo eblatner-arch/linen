@@ -125,7 +125,7 @@ async def lifespan(_app: FastAPI):
             pass
 
 
-app = FastAPI(title="Linen — Daily Rhythm & Home", version="1.7.5", lifespan=lifespan)
+app = FastAPI(title="Linen — Daily Rhythm & Home", version="1.8.0", lifespan=lifespan)
 
 
 def _current_user(request: Request, settings: dict[str, str]) -> dict[str, Any]:
@@ -215,14 +215,15 @@ async def create_task(body: TaskCreate, request: Request) -> dict[str, Any]:
         rec_json = json.dumps(rec) if rec else None
         cur = conn.execute(
             """INSERT INTO tasks
-               (title, notes, status, is_top3, is_essential, energy, est_minutes, owner, due_date, recurrence_json, sort_order, completed_at, created_at, updated_at, is_sample)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)""",
+               (title, notes, status, is_top3, is_essential, essential_time, energy, est_minutes, owner, due_date, recurrence_json, sort_order, completed_at, created_at, updated_at, is_sample)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)""",
             (
                 body.title.strip(),
                 body.notes.strip(),
                 body.status,
                 1 if body.is_top3 and body.status == "today" else 0,
                 1 if body.is_essential else 0,
+                body.essential_time if body.is_essential else "anytime",
                 body.energy,
                 body.est_minutes,
                 body.owner,
@@ -307,6 +308,11 @@ async def update_task(task_id: int, body: TaskPatch, request: Request) -> dict[s
         status = data.get("status", existing["status"])
         is_top3 = int(bool(data["is_top3"])) if "is_top3" in data else int(existing["is_top3"])
         is_essential = int(bool(data["is_essential"])) if "is_essential" in data else int(existing["is_essential"])
+        essential_time = (
+            data.get("essential_time") or existing["essential_time"] or "anytime"
+            if is_essential
+            else "anytime"
+        )
         energy = data.get("energy", existing["energy"])
         est_minutes = data.get("est_minutes", existing["est_minutes"])
         owner = data.get("owner", existing["owner"])
@@ -329,10 +335,10 @@ async def update_task(task_id: int, body: TaskPatch, request: Request) -> dict[s
 
         conn.execute(
             """UPDATE tasks
-               SET title=?, notes=?, status=?, is_top3=?, is_essential=?, energy=?, est_minutes=?,
+               SET title=?, notes=?, status=?, is_top3=?, is_essential=?, essential_time=?, energy=?, est_minutes=?,
                    owner=?, due_date=?, recurrence_json=?, sort_order=?, completed_at=?, updated_at=?
                WHERE id=?""",
-            (title, notes, status, is_top3, is_essential, energy, est_minutes, owner, due_date, rec_json, sort_order, completed_at, now_iso, task_id),
+            (title, notes, status, is_top3, is_essential, essential_time, energy, est_minutes, owner, due_date, rec_json, sort_order, completed_at, now_iso, task_id),
         )
 
         # When unchecking a completed task, remove its still-open spawned duplicate
@@ -378,9 +384,9 @@ async def update_task(task_id: int, body: TaskPatch, request: Request) -> dict[s
                     ).fetchone()["m"]
                     cur_next = conn.execute(
                         """INSERT INTO tasks
-                           (title, notes, status, is_top3, is_essential, energy, est_minutes, owner, due_date, recurrence_json, sort_order, created_at, updated_at, is_sample)
-                           VALUES (?, ?, 'today', 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)""",
-                        (title, notes, is_essential, energy, est_minutes, owner, next_due_str, rec_json, int(max_sort) + 1, now_iso, now_iso),
+                           (title, notes, status, is_top3, is_essential, essential_time, energy, est_minutes, owner, due_date, recurrence_json, sort_order, created_at, updated_at, is_sample)
+                           VALUES (?, ?, 'today', 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)""",
+                        (title, notes, is_essential, essential_time, energy, est_minutes, owner, next_due_str, rec_json, int(max_sort) + 1, now_iso, now_iso),
                     )
                     spawned_id = cur_next.lastrowid
                     conn.execute(
@@ -693,8 +699,8 @@ async def create_chore(body: ChoreCreate, request: Request) -> dict[str, Any]:
             next_due = compute_next_occurrence(rec, today, inclusive=True)
         cur = conn.execute(
             """INSERT INTO chores
-               (title, room, notes, cadence_type, interval_days, weekdays_json, energy, est_minutes, owner, next_due_date, recurrence_json, is_essential, is_active, created_at, is_sample)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 0)""",
+               (title, room, notes, cadence_type, interval_days, weekdays_json, energy, est_minutes, owner, next_due_date, recurrence_json, is_essential, essential_time, is_active, created_at, is_sample)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 0)""",
             (
                 body.title.strip(),
                 body.room.strip() or "General",
@@ -708,6 +714,7 @@ async def create_chore(body: ChoreCreate, request: Request) -> dict[str, Any]:
                 next_due.isoformat(),
                 json.dumps(rec),
                 1 if body.is_essential else 0,
+                body.essential_time if body.is_essential else "anytime",
                 now_iso,
             ),
         )
@@ -772,6 +779,11 @@ async def update_chore(chore_id: int, body: ChorePatch, request: Request) -> dic
         owner = data.get("owner", existing["owner"])
         is_top3 = int(bool(data["is_top3"])) if "is_top3" in data else int(existing["is_top3"])
         is_essential = int(bool(data["is_essential"])) if "is_essential" in data else int(existing["is_essential"])
+        essential_time = (
+            data.get("essential_time") or existing["essential_time"] or "anytime"
+            if is_essential
+            else "anytime"
+        )
         is_active = int(bool(data["is_active"])) if "is_active" in data else int(existing["is_active"])
 
         # Recalculate next_due_date if explicitly supplied or cadence changed
@@ -795,9 +807,9 @@ async def update_chore(chore_id: int, body: ChorePatch, request: Request) -> dic
         conn.execute(
             """UPDATE chores
                SET title=?, room=?, notes=?, cadence_type=?, interval_days=?, weekdays_json=?,
-                   energy=?, est_minutes=?, owner=?, next_due_date=?, recurrence_json=?, is_top3=?, is_essential=?, is_active=?
+                   energy=?, est_minutes=?, owner=?, next_due_date=?, recurrence_json=?, is_top3=?, is_essential=?, essential_time=?, is_active=?
                WHERE id=?""",
-            (title, room, notes, cadence_type, interval_days, weekdays_json, energy, est_minutes, owner, next_due, rec_json, is_top3, is_essential, is_active, chore_id),
+            (title, room, notes, cadence_type, interval_days, weekdays_json, energy, est_minutes, owner, next_due, rec_json, is_top3, is_essential, essential_time, is_active, chore_id),
         )
         row = conn.execute("SELECT * FROM chores WHERE id = ?", (chore_id,)).fetchone()
         chore = enrich_chore(row, tz_name)
@@ -1637,18 +1649,18 @@ async def notify_preview(body: NotifyPreviewRequest) -> dict[str, Any]:
         s = get_settings_dict(conn)
         tz_name = s.get("timezone") or "America/New_York"
         if body.kind == "morning":
-            digest = compose_morning_digest(conn, tz_name)
+            target = s.get("notify_morning_target", "primary")
+            digest = compose_morning_digest(conn, tz_name, target=target)
             fallback_title = "Linen · Good morning"
             fallback_msg = "Your plate looks clear today — enjoy the breathing room."
-            target = s.get("notify_morning_target", "primary")
             tab = "today"
             tag = "linen-morning"
         else:
-            digest = compose_evening_digest(conn, tz_name)
-            fallback_title = "Linen · Evening wind-down"
-            fallback_msg = "All evening routine steps are already checked off."
             target = s.get("notify_evening_target", "primary")
-            tab = "chores"
+            digest = compose_evening_digest(conn, tz_name, target=target)
+            fallback_title = "Linen · Evening wind-down"
+            fallback_msg = "Everything for tonight is already checked off."
+            tab = "today"
             tag = "linen-evening"
 
     title, message = digest if digest else (fallback_title, fallback_msg)

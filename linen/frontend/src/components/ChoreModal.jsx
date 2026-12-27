@@ -29,6 +29,7 @@ export default function ChoreModal({
   const [estMinutes, setEstMinutes] = useState(10);
   const [owner, setOwner] = useState('shared');
   const [isEssential, setIsEssential] = useState(false);
+  const [essentialTime, setEssentialTime] = useState('anytime');
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [nudgeOpen, setNudgeOpen] = useState(false);
   const [nudgeTarget, setNudgeTarget] = useState('partner');
@@ -49,6 +50,7 @@ export default function ChoreModal({
       setEstMinutes(chore.est_minutes || 10);
       setOwner(chore.owner || 'shared');
       setIsEssential(Boolean(chore.is_essential));
+      setEssentialTime(chore.essential_time || 'anytime');
     } else {
       setTitle('');
       setRoom(baseRooms[0] || 'General');
@@ -59,6 +61,7 @@ export default function ChoreModal({
       setEstMinutes(10);
       setOwner('shared');
       setIsEssential(false);
+      setEssentialTime('anytime');
     }
     setConfirmDelete(false);
     setNudgeOpen(false);
@@ -79,6 +82,7 @@ export default function ChoreModal({
       est_minutes: Number(estMinutes) || 10,
       owner,
       is_essential: isEssential,
+      essential_time: isEssential ? essentialTime : 'anytime',
     };
     if (isEdit) {
       onUpdate(chore.id, payload);
@@ -197,6 +201,7 @@ export default function ChoreModal({
                   className={`filter-pill ${!isEssential && energy === e.id ? `active ${e.cls}` : ''}`}
                   onClick={() => {
                     setIsEssential(false);
+      setEssentialTime('anytime');
                     setEnergy(e.id);
                   }}
                 >
@@ -212,6 +217,26 @@ export default function ChoreModal({
                 Essential
               </button>
             </div>
+            {isEssential && (
+              <div className="pill-rail" style={{ marginTop: 8 }}>
+                <span style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginRight: 2 }}>When:</span>
+                {[
+                  { id: 'anytime', label: 'Anytime' },
+                  { id: 'morning', label: 'Morning' },
+                  { id: 'evening', label: 'Evening' },
+                ].map((w) => (
+                  <button
+                    key={w.id}
+                    type="button"
+                    className={`filter-pill ${essentialTime === w.id ? 'active sage' : ''}`}
+                    style={{ padding: '3px 10px', fontSize: 12 }}
+                    onClick={() => setEssentialTime(w.id)}
+                  >
+                    {w.label}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="field">

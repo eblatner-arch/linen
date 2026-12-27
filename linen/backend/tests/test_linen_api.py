@@ -298,7 +298,7 @@ def test_notification_settings_preview_scheduler_and_handoff(client):
 
     pe = client.post("/api/notify/preview", json={"kind": "evening", "send": False}).json()
     assert pe["has_pending"] is True
-    assert pe["url"] == "https://tasks.example.com?tab=chores"
+    assert pe["url"] == "https://tasks.example.com?tab=today"
 
     sent_log = []
 
@@ -1075,3 +1075,89 @@ def test_essential_always_shown_in_pick_one_energy_filters(client):
     assert pick["item"] is not None
     assert pick["item"]["id"] == ess["id"]
     assert pick["item"]["is_essential"] is True
+
+
+def test_essential_time_and_smart_morning_evening_digests(client):
+    from datetime import timedelta
+    from linen.backend.db import get_conn
+    from linen.backend.services import compose_evening_digest, compose_morning_digest, local_today
+
+    # Clear starter tasks, chores, and routines for isolated digest assertions
+    for task in client.get("/api/tasks").json():
+        client.delete(f"/api/tasks/{task['id']}")
+    for chore in client.get("/api/chores").json():
+        client.delete(f"/api/chores/{chore['id']}")
+    for rt in client.get("/api/routines").json():
+        client.delete(f"/api/routines/{rt['id']}")
+
+    today = local_today("America/New_York")
+    tomorrow_str = (today + timedelta(days=1)).isoformat()
+
+    # Repeating morning essential carries essential_time to spawned next task
+    m_ess = client.post(
+        "/api/tasks",
+        json={
+            "title": "Morning vitamins",
+            "status": "today",
+            "owner": "primary",
+            "is_essential": True,
+            "essential_time": "morning",
+            "recurrence": {"mode": "after_completion", "interval": 1, "unit": "days"},
+        },
+    ).json()
+    assert m_ess["essential_time"] == "morning"
+
+    # Evening essential
+    client.post(
+        "/api/tasks",
+        json={
+            "title": "Lock back door",
+            "status": "today",
+            "owner": "primary",
+            "is_essential": True,
+            "essential_time": "evening",
+        },
+    )
+
+    # Regular one-off task for primary today
+    client.post(
+        "/api/tasks",
+        json={"title": "Call dentist", "status": "today", "owner": "primary", "due_date": today.isoformat()},
+    )
+
+    # Future-dated task (tomorrow) — must NOT show in today's morning digest
+    client.post(
+        "/api/tasks",
+        json={"title": "Pack suitcase", "status": "today", "owner": "primary", "due_date": tomorrow_str},
+    )
+
+    # Partner-only task — must NOT show in primary's morning digest
+    client.post(
+        "/api/tasks",
+        json={"title": "Wash car", "status": "today", "owner": "partner", "due_date": today.isoformat()},
+    )
+
+    with get_conn() as conn:
+        m_title, m_msg = compose_morning_digest(conn, "America/New_York", target="primary")
+        e_title, e_msg = compose_evening_digest(conn, "America/New_York", target="primary")
+
+    assert "Good morning" in m_title
+    # Leads with specific one-off task, NOT essentials
+    assert m_msg.startswith("Today: Call dentist")
+    assert "Pack suitcase" not in m_msg
+    assert "Wash car" not in m_msg
+    assert "Lock back door" not in m_msg
+    # Morning essential appears only as quiet tail count (1 essential, NOT evening one)
+    assert "1 essential" in m_msg
+    assert "Morning vitamins" not in m_msg
+
+    # Evening digest catches unfinished evening essential even with zero routines, excludes morning
+    assert "Evening" in e_title
+    assert "Lock back door" in e_msg
+    assert "Morning vitamins" not in e_msg
+
+    # Verify repeating task spawn preserves essential_time
+    done = client.patch(f"/api/tasks/{m_ess['id']}", json={"status": "done"}).json()
+    spawned = next(t for t in client.get("/api/tasks").json() if t["id"] == done["next_task_id"])
+    assert spawned["is_essential"] is True
+    assert spawned["essential_time"] == "morning"

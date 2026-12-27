@@ -19,6 +19,7 @@ RecurrenceMode = Literal[
 ]
 RecurrenceUnit = Literal["days", "weeks", "months", "years"]
 RoutineTime = Literal["morning", "afternoon", "evening", "weekly", "anytime"]
+EssentialTime = Literal["anytime", "morning", "evening"]
 ListAccent = Literal["fig", "sage", "honey", "clay", "chambray"]
 
 
@@ -40,6 +41,7 @@ class TaskCreate(BaseModel):
     status: TaskStatus = "today"
     is_top3: bool = False
     is_essential: bool = False
+    essential_time: EssentialTime = "anytime"
     energy: EnergyLevel = "medium"
     est_minutes: int | None = Field(default=15, ge=1, le=480)
     owner: OwnerScope = "primary"
@@ -54,6 +56,7 @@ class TaskPatch(BaseModel):
     status: TaskStatus | None = None
     is_top3: bool | None = None
     is_essential: bool | None = None
+    essential_time: EssentialTime | None = None
     energy: EnergyLevel | None = None
     est_minutes: int | None = Field(default=None, ge=1, le=480)
     owner: OwnerScope | None = None
@@ -106,6 +109,7 @@ class ChoreCreate(BaseModel):
     est_minutes: int | None = Field(default=10, ge=1, le=480)
     owner: OwnerScope = "shared"
     is_essential: bool = False
+    essential_time: EssentialTime = "anytime"
 
 
 class ChorePatch(BaseModel):
@@ -122,6 +126,7 @@ class ChorePatch(BaseModel):
     owner: OwnerScope | None = None
     is_top3: bool | None = None
     is_essential: bool | None = None
+    essential_time: EssentialTime | None = None
     is_active: bool | None = None
 
 
@@ -172,6 +177,7 @@ class ListItemCreate(BaseModel):
     note: str = ""
     owner: OwnerScope = "shared"
     is_essential: bool = False
+    essential_time: EssentialTime = "anytime"
 
 
 class ListItemPatch(BaseModel):

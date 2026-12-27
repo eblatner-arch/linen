@@ -12,6 +12,7 @@ export default function TaskInspector({
   task,
   mode = 'edit', // 'create' | 'edit'
   defaultStatus = 'today',
+  todayStr = '',
   rooms = [],
   lists = [],
   settings,
@@ -41,6 +42,7 @@ export default function TaskInspector({
   const [status, setStatus] = useState(defaultStatus);
   const [isTop3, setIsTop3] = useState(false);
   const [isEssential, setIsEssential] = useState(false);
+  const [essentialTime, setEssentialTime] = useState('anytime');
   const [energy, setEnergy] = useState('medium');
   const [estMinutes, setEstMinutes] = useState(15);
   const [owner, setOwner] = useState('primary');
@@ -71,6 +73,7 @@ export default function TaskInspector({
       setStatus(defaultStatus);
       setIsTop3(false);
       setIsEssential(false);
+      setEssentialTime('anytime');
       setEnergy('medium');
       setEstMinutes(15);
       setOwner('primary');
@@ -82,6 +85,7 @@ export default function TaskInspector({
       setStatus(task.status || 'today');
       setIsTop3(Boolean(task.is_top3));
       setIsEssential(Boolean(task.is_essential));
+      setEssentialTime(task.essential_time || 'anytime');
       setEnergy(task.energy || 'medium');
       setEstMinutes(task.est_minutes || 15);
       setOwner(task.owner || 'primary');
@@ -109,6 +113,7 @@ export default function TaskInspector({
         est_minutes: Number(estMinutes) || 10,
         owner,
         is_essential: isEssential,
+        essential_time: isEssential ? essentialTime : 'anytime',
       });
       onClose();
       return;
@@ -129,6 +134,7 @@ export default function TaskInspector({
       status,
       is_top3: status === 'today' ? isTop3 : false,
       is_essential: isEssential,
+      essential_time: isEssential ? essentialTime : 'anytime',
       energy: isEssential ? 'low' : energy,
       est_minutes: Number(estMinutes) || 15,
       owner,
@@ -385,6 +391,26 @@ export default function TaskInspector({
                       Essential
                     </button>
                   </div>
+                  {isEssential && (
+                    <div className="pill-rail" style={{ marginTop: 8 }}>
+                      <span style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginRight: 2 }}>When:</span>
+                      {[
+                        { id: 'anytime', label: 'Anytime' },
+                        { id: 'morning', label: 'Morning' },
+                        { id: 'evening', label: 'Evening' },
+                      ].map((w) => (
+                        <button
+                          key={w.id}
+                          type="button"
+                          className={`filter-pill ${essentialTime === w.id ? 'active sage' : ''}`}
+                          style={{ padding: '3px 10px', fontSize: 12 }}
+                          onClick={() => setEssentialTime(w.id)}
+                        >
+                          {w.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
                 <div className="field">
                   <label className="field-label">Time estimate</label>
@@ -479,22 +505,57 @@ export default function TaskInspector({
                     Essential
                   </button>
                 </div>
+                {isEssential && (
+                  <div className="pill-rail" style={{ marginTop: 8 }}>
+                    <span style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginRight: 2 }}>When:</span>
+                    {[
+                      { id: 'anytime', label: 'Anytime' },
+                      { id: 'morning', label: 'Morning' },
+                      { id: 'evening', label: 'Evening' },
+                    ].map((w) => (
+                      <button
+                        key={w.id}
+                        type="button"
+                        className={`filter-pill ${essentialTime === w.id ? 'active sage' : ''}`}
+                        style={{ padding: '3px 10px', fontSize: 12 }}
+                        onClick={() => setEssentialTime(w.id)}
+                      >
+                        {w.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <RecurrencePicker value={recurrence} onChange={setRecurrence} allowNone />
 
-              {status === 'today' && (
-                <div className="field">
-                  <button
-                    type="button"
-                    className={`btn ${isTop3 ? 'btn-primary' : 'btn-soft'}`}
-                    onClick={() => setIsTop3((v) => !v)}
-                  >
-                    <Star size={14} fill={isTop3 ? 'currentColor' : 'none'} />
-                    {isTop3 ? 'Pinned as Anchor' : 'Pin as Anchor'}
-                  </button>
-                </div>
-              )}
+              {status === 'today' && (() => {
+                const isFuture = Boolean(dueDate && todayStr && dueDate > todayStr);
+                const futureLabel = isFuture
+                  ? (() => {
+                      const [y, m, d] = dueDate.split('-').map(Number);
+                      return new Date(y, m - 1, d).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+                    })()
+                  : '';
+                return (
+                  <div className="field">
+                    <button
+                      type="button"
+                      className={`btn ${isTop3 ? 'btn-primary' : 'btn-soft'}`}
+                      onClick={() => setIsTop3((v) => !v)}
+                    >
+                      <Star size={14} fill={isTop3 ? 'currentColor' : 'none'} />
+                      {isFuture
+                        ? isTop3
+                          ? `Pre-pinned for ${futureLabel}`
+                          : 'Pre-pin as Anchor'
+                        : isTop3
+                          ? 'Pinned as Anchor'
+                          : 'Pin as Anchor'}
+                    </button>
+                  </div>
+                );
+              })()}
 
               <div className="field">
                 <label className="field-label">Notes (optional)</label>

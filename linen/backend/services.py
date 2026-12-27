@@ -189,6 +189,8 @@ def enrich_chore(row: sqlite3.Row | dict[str, Any], tz_name: str) -> dict[str, A
     data["cadence_label"] = format_recurrence_label(rec)
     data["is_top3"] = bool(data.get("is_top3"))
     data["is_essential"] = bool(data.get("is_essential"))
+    et = str(data.get("essential_time") or "anytime").lower()
+    data["essential_time"] = et if et in ("anytime", "morning", "evening") else "anytime"
     return data
 
 
@@ -231,6 +233,8 @@ def fetch_tasks(conn: sqlite3.Connection, status: str | None = None, owner: str 
         item = dict(r)
         item["is_top3"] = bool(item["is_top3"])
         item["is_essential"] = bool(item.get("is_essential"))
+        et = str(item.get("essential_time") or "anytime").lower()
+        item["essential_time"] = et if et in ("anytime", "morning", "evening") else "anytime"
         item["is_sample"] = bool(item["is_sample"])
         raw_rec = None
         if item.get("recurrence_json"):
@@ -520,37 +524,114 @@ def parse_hhmm(val: str | None, fallback: tuple[int, int]) -> tuple[int, int]:
     return fallback
 
 
-def compose_morning_digest(conn: sqlite3.Connection, tz_name: str) -> tuple[str, str] | None:
-    today_tasks = fetch_tasks(conn, status="today")
-    ready_chores = [c for c in fetch_chores(conn, tz_name) if c["freshness_state"] == "ready"]
+def _owner_matches_target(owner: str, target: str) -> bool:
+    if target == "both":
+        return True
+    if target == "partner":
+        return owner in ("partner", "shared")
+    return owner in ("primary", "shared")
+
+
+def compose_morning_digest(
+    conn: sqlite3.Connection,
+    tz_name: str,
+    target: str = "primary",
+) -> tuple[str, str] | None:
+    today_str = local_today(tz_name).isoformat()
+    today_tasks = [
+        t
+        for t in fetch_tasks(conn, status="today")
+        if (not t.get("due_date") or t["due_date"] <= today_str)
+        and _owner_matches_target(t["owner"], target)
+    ]
+    ready_chores = [
+        c
+        for c in fetch_chores(conn, tz_name)
+        if c["freshness_state"] == "ready"
+        and _owner_matches_target(c["owner"], target)
+    ]
+
     anchors = (
         [t["title"] for t in today_tasks if t["is_top3"]]
         + [c["title"] for c in ready_chores if c.get("is_top3")]
     )[:3]
+    notable_tasks = [
+        t["title"] for t in today_tasks if not t["is_top3"] and not t["is_essential"]
+    ]
+    notable_chores = [
+        c["title"] for c in ready_chores if not c.get("is_top3") and not c["is_essential"]
+    ]
+    morning_essentials_count = sum(
+        1
+        for item in (*today_tasks, *ready_chores)
+        if item["is_essential"] and item.get("essential_time", "anytime") in ("morning", "anytime")
+    )
 
-    if not today_tasks and not ready_chores:
+    if not anchors and not notable_tasks and not notable_chores and morning_essentials_count == 0:
         return None
 
     parts: list[str] = []
     if anchors:
         parts.append(f"Anchors: {', '.join(anchors)}")
-    elif today_tasks:
-        n = len(today_tasks)
-        parts.append(f"{n} gentle task{'s' if n != 1 else ''} on today's plate")
-
-    if ready_chores:
-        m = len(ready_chores)
-        parts.append(f"{m} home chore{'s' if m != 1 else ''} ready when you have a moment")
+    if notable_tasks:
+        preview = ", ".join(notable_tasks[:2])
+        extra = f" (+{len(notable_tasks) - 2} more)" if len(notable_tasks) > 2 else ""
+        parts.append(f"Today: {preview}{extra}")
+    if notable_chores:
+        preview = ", ".join(notable_chores[:2])
+        extra = f" (+{len(notable_chores) - 2} more)" if len(notable_chores) > 2 else ""
+        parts.append(f"Home: {preview}{extra}")
+    if morning_essentials_count > 0:
+        parts.append(f"{morning_essentials_count} essential{'s' if morning_essentials_count != 1 else ''}")
 
     return "Linen · Good morning", " · ".join(parts) + "."
 
 
-def compose_evening_digest(conn: sqlite3.Connection, tz_name: str) -> tuple[str, str] | None:
-    routines = fetch_routines(conn, tz_name)
+def compose_evening_digest(
+    conn: sqlite3.Connection,
+    tz_name: str,
+    target: str = "primary",
+) -> tuple[str, str] | None:
+    today_str = local_today(tz_name).isoformat()
+    today_tasks = [
+        t
+        for t in fetch_tasks(conn, status="today")
+        if (not t.get("due_date") or t["due_date"] <= today_str)
+        and _owner_matches_target(t["owner"], target)
+    ]
+    ready_chores = [
+        c
+        for c in fetch_chores(conn, tz_name)
+        if c["freshness_state"] == "ready"
+        and _owner_matches_target(c["owner"], target)
+    ]
+
     remaining: list[str] = []
-    for r in routines:
-        if r["time_of_day"] == "evening":
-            remaining.extend(s["title"] for s in r["steps"] if not s["is_done"])
+    seen: set[str] = set()
+
+    def _add(title: str) -> None:
+        clean = (title or "").strip()
+        key = clean.lower()
+        if clean and key not in seen:
+            seen.add(key)
+            remaining.append(clean)
+
+    # 1. Evening essentials first
+    for item in (*today_tasks, *ready_chores):
+        if item["is_essential"] and item.get("essential_time") == "evening":
+            _add(item["title"])
+
+    # 2. Unfinished evening routine steps
+    for r in fetch_routines(conn, tz_name):
+        if r["time_of_day"] == "evening" and _owner_matches_target(r["owner"], target):
+            for s in r["steps"]:
+                if not s["is_done"]:
+                    _add(s["title"])
+
+    # 3. Unfinished anytime essentials still open tonight (excludes morning essentials)
+    for item in (*today_tasks, *ready_chores):
+        if item["is_essential"] and item.get("essential_time", "anytime") == "anytime":
+            _add(item["title"])
 
     if not remaining:
         return None
@@ -559,7 +640,7 @@ def compose_evening_digest(conn: sqlite3.Connection, tz_name: str) -> tuple[str,
     extra = f" (+{len(remaining) - 3} more)" if len(remaining) > 3 else ""
     return (
         "Linen · Evening wind-down",
-        f"{len(remaining)} step{'s' if len(remaining) != 1 else ''} left: {preview}{extra}.",
+        f"Still open tonight: {preview}{extra}.",
     )
 
 
@@ -960,13 +1041,14 @@ async def run_scheduled_notifications_tick(
                 "INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                 (last_key, today_iso),
             )
-            digest = composer(conn, tz_name)
+            target = settings.get(tgt_key, "primary")
+            digest = composer(conn, tz_name, target=target)
             if digest is None:
                 events.append({"kind": kind, "skipped": True, "reason": "nothing_pending"})
                 continue
             title, message = digest
             pending_dispatches.append(
-                (kind, settings.get(tgt_key, "primary"), title, message, tab, tag, last_key)
+                (kind, target, title, message, "today", tag, last_key)
             )
 
     for kind, target, title, message, tab, tag, _last_key in pending_dispatches:
