@@ -77,12 +77,18 @@ function TaskItemRow({
                 {dateLabel}
               </span>
             )}
-            <span className="chip" style={{ gap: 5 }}>
-              <span className={`energy-dot ${task.energy}`} />
-              {task.energy === 'low' ? 'Low' : task.energy === 'medium' ? 'Steady' : 'Focus'}
-            </span>
+            {task.is_essential ? (
+              <span className="chip sage" style={{ gap: 4 }}>
+                <Heart size={10} fill="currentColor" />
+                Essential
+              </span>
+            ) : (
+              <span className="chip" style={{ gap: 5 }}>
+                <span className={`energy-dot ${task.energy}`} />
+                {task.energy === 'low' ? 'Low' : task.energy === 'medium' ? 'Steady' : 'Focus'}
+              </span>
+            )}
             {task.est_minutes ? <span className="chip num">{task.est_minutes}m</span> : null}
-            {task.is_essential ? <span className="chip sage">Essential</span> : null}
             {task.recurrence_label ? (
               <span className="chip" style={{ gap: 4 }}>
                 <RefreshCw size={10} />

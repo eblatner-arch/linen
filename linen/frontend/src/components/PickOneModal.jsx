@@ -34,9 +34,13 @@ export default function PickOneModal({
           <div className="spotlight-eyebrow">Just this one for now.</div>
           <h3 className="spotlight-title">{item.title}</h3>
           <div className="task-chips" style={{ justifyContent: 'center', marginBottom: 22 }}>
-            <span className={`chip ${item.energy === 'low' ? 'sage' : item.energy === 'medium' ? 'honey' : 'clay'}`}>
-              {ENERGY_LABEL[item.energy] || item.energy}
-            </span>
+            {item.is_essential ? (
+              <span className="chip sage">Essential</span>
+            ) : (
+              <span className={`chip ${item.energy === 'low' ? 'sage' : item.energy === 'medium' ? 'honey' : 'clay'}`}>
+                {ENERGY_LABEL[item.energy] || item.energy}
+              </span>
+            )}
             <span className="chip num">{item.est_minutes || 15} min</span>
             {item.kind === 'chore' && item.room ? (
               <span className="chip chambray">{item.room}</span>

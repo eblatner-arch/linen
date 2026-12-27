@@ -75,7 +75,7 @@ export default function ChoreModal({
       notes: notes.trim(),
       recurrence,
       ...(nextDueDate ? { next_due_date: nextDueDate } : {}),
-      energy,
+      energy: isEssential ? 'low' : energy,
       est_minutes: Number(estMinutes) || 10,
       owner,
       is_essential: isEssential,
@@ -184,7 +184,7 @@ export default function ChoreModal({
           </div>
 
           <div className="field">
-            <label className="field-label">Energy</label>
+            <label className="field-label">Energy / Priority</label>
             <div className="pill-rail">
               {[
                 { id: 'low', label: 'Low', cls: 'sage' },
@@ -194,24 +194,24 @@ export default function ChoreModal({
                 <button
                   key={e.id}
                   type="button"
-                  className={`filter-pill ${energy === e.id ? `active ${e.cls}` : ''}`}
-                  onClick={() => setEnergy(e.id)}
+                  className={`filter-pill ${!isEssential && energy === e.id ? `active ${e.cls}` : ''}`}
+                  onClick={() => {
+                    setIsEssential(false);
+                    setEnergy(e.id);
+                  }}
                 >
                   {e.label}
                 </button>
               ))}
+              <button
+                type="button"
+                className={`filter-pill ${isEssential ? 'active sage' : ''}`}
+                onClick={() => setIsEssential(true)}
+              >
+                <Heart size={12} fill={isEssential ? 'currentColor' : 'none'} />
+                Essential
+              </button>
             </div>
-          </div>
-
-          <div className="field">
-            <button
-              type="button"
-              className={`btn ${isEssential ? 'btn-sage' : 'btn-soft'}`}
-              onClick={() => setIsEssential((v) => !v)}
-            >
-              <Heart size={14} fill={isEssential ? 'currentColor' : 'none'} />
-              {isEssential ? 'Essential (shown on Low-Spoon days)' : 'Mark Essential'}
-            </button>
           </div>
 
           <div className="field">

@@ -83,12 +83,18 @@ function TaskRow({
         <div className="task-content" onClick={() => onInspect(task)}>
           <div className={`task-title ${isDone ? 'done' : ''}`}>{task.title}</div>
           <div className="task-chips">
-            <span className="chip" style={{ gap: 5 }}>
-              <span className={`energy-dot ${task.energy}`} />
-              {task.energy === 'low' ? 'Low' : task.energy === 'medium' ? 'Steady' : 'Focus'}
-            </span>
+            {task.is_essential ? (
+              <span className="chip sage" style={{ gap: 4 }}>
+                <Heart size={10} fill="currentColor" />
+                Essential
+              </span>
+            ) : (
+              <span className="chip" style={{ gap: 5 }}>
+                <span className={`energy-dot ${task.energy}`} />
+                {task.energy === 'low' ? 'Low' : task.energy === 'medium' ? 'Steady' : 'Focus'}
+              </span>
+            )}
             {task.est_minutes ? <span className="chip num">{task.est_minutes}m</span> : null}
-            {task.is_essential ? <span className="chip sage">Essential</span> : null}
             {task.recurrence_label ? (
               <span className="chip" style={{ gap: 4 }}>
                 <RefreshCw size={10} />
@@ -196,12 +202,18 @@ function ChoreRow({
               <RefreshCw size={10} />
               {chore.room}
             </span>
-            <span className="chip" style={{ gap: 5 }}>
-              <span className={`energy-dot ${chore.energy}`} />
-              {chore.energy === 'low' ? 'Low' : chore.energy === 'medium' ? 'Steady' : 'Focus'}
-            </span>
+            {chore.is_essential ? (
+              <span className="chip sage" style={{ gap: 4 }}>
+                <Heart size={10} fill="currentColor" />
+                Essential
+              </span>
+            ) : (
+              <span className="chip" style={{ gap: 5 }}>
+                <span className={`energy-dot ${chore.energy}`} />
+                {chore.energy === 'low' ? 'Low' : chore.energy === 'medium' ? 'Steady' : 'Focus'}
+              </span>
+            )}
             {chore.est_minutes ? <span className="chip num">{chore.est_minutes}m</span> : null}
-            {chore.is_essential ? <span className="chip sage">Essential</span> : null}
             {chore.owner !== 'primary' && (
               <span className={`chip ${ownerChipClass(chore.owner)}`}>
                 {ownerLabel(chore.owner, settings)}
@@ -294,7 +306,7 @@ export default function TodayView({
   );
 
   const matchesOwner = (item) => ownerFilter === 'all' || item.owner === ownerFilter;
-  const matchesEnergy = (item) => energyFilter === 'all' || item.energy === energyFilter;
+  const matchesEnergy = (item) => energyFilter === 'all' || item.is_essential || item.energy === energyFilter;
   const matchesEssentials = (item) => !essentialsOnly || item.is_essential || item.is_top3;
 
   const staleTasks = useMemo(

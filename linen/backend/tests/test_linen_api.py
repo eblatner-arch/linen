@@ -1055,3 +1055,23 @@ def test_repeating_task_uncheck_cleans_spawned_duplicate(client):
     client.patch(f"/api/tasks/{t['id']}", json={"status": "done"})
     open_final = [x for x in client.get("/api/tasks").json() if x["title"] == "Water fern" and x["status"] != "done"]
     assert len(open_final) == 1
+
+
+def test_essential_always_shown_in_pick_one_energy_filters(client):
+    # Clear other tasks so pick-one isolates our essential task cleanly
+    for task in client.get("/api/tasks").json():
+        client.delete(f"/api/tasks/{task['id']}")
+    for chore in client.get("/api/chores").json():
+        client.delete(f"/api/chores/{chore['id']}")
+
+    ess = client.post(
+        "/api/tasks",
+        json={"title": "Take meds", "status": "today", "energy": "low", "is_essential": True},
+    ).json()
+    assert ess["is_essential"] is True
+
+    # Even when filtering pick-one by energy='high', essential items are still included
+    pick = client.get("/api/pick-one?energy=high").json()
+    assert pick["item"] is not None
+    assert pick["item"]["id"] == ess["id"]
+    assert pick["item"]["is_essential"] is True

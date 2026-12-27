@@ -427,7 +427,7 @@ def pick_one_suggestion(
             continue
         if owner and owner != "all" and t["owner"] != owner:
             continue
-        if energy and energy != "all" and t["energy"] != energy:
+        if energy and energy != "all" and not t["is_essential"] and t["energy"] != energy:
             continue
         key = f"task:{t['id']}"
         weight = 3 if t["is_top3"] else 2
@@ -446,6 +446,7 @@ def pick_one_suggestion(
                     "est_minutes": t.get("est_minutes") or 15,
                     "owner": t["owner"],
                     "is_top3": t["is_top3"],
+                    "is_essential": bool(t["is_essential"]),
                     "subtasks": t.get("subtasks") or [],
                 },
             )
@@ -456,7 +457,7 @@ def pick_one_suggestion(
             continue
         if owner and owner != "all" and c["owner"] != owner:
             continue
-        if energy and energy != "all" and c["energy"] != energy:
+        if energy and energy != "all" and not c["is_essential"] and c["energy"] != energy:
             continue
         key = f"chore:{c['id']}"
         weight = 3 if c.get("is_top3") else 2
@@ -476,6 +477,7 @@ def pick_one_suggestion(
                     "est_minutes": c.get("est_minutes") or 10,
                     "owner": c["owner"],
                     "is_top3": bool(c.get("is_top3")),
+                    "is_essential": bool(c["is_essential"]),
                     "status_label": c["status_label"],
                 },
             )

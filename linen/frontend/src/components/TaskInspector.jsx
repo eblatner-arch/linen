@@ -105,7 +105,7 @@ export default function TaskInspector({
         room: choreRoom || 'General',
         notes: notes.trim(),
         recurrence: choreRecurrence,
-        energy,
+        energy: isEssential ? 'low' : energy,
         est_minutes: Number(estMinutes) || 10,
         owner,
         is_essential: isEssential,
@@ -129,7 +129,7 @@ export default function TaskInspector({
       status,
       is_top3: status === 'today' ? isTop3 : false,
       is_essential: isEssential,
-      energy,
+      energy: isEssential ? 'low' : energy,
       est_minutes: Number(estMinutes) || 15,
       owner,
       ...(dueDate ? { due_date: dueDate } : {}),
@@ -357,7 +357,7 @@ export default function TaskInspector({
 
               <div className="field-row">
                 <div className="field">
-                  <label className="field-label">Energy</label>
+                  <label className="field-label">Energy / Priority</label>
                   <div className="pill-rail">
                     {[
                       { id: 'low', label: 'Low', cls: 'sage' },
@@ -367,12 +367,23 @@ export default function TaskInspector({
                       <button
                         key={e.id}
                         type="button"
-                        className={`filter-pill ${energy === e.id ? `active ${e.cls}` : ''}`}
-                        onClick={() => setEnergy(e.id)}
+                        className={`filter-pill ${!isEssential && energy === e.id ? `active ${e.cls}` : ''}`}
+                        onClick={() => {
+                          setIsEssential(false);
+                          setEnergy(e.id);
+                        }}
                       >
                         {e.label}
                       </button>
                     ))}
+                    <button
+                      type="button"
+                      className={`filter-pill ${isEssential ? 'active sage' : ''}`}
+                      onClick={() => setIsEssential(true)}
+                    >
+                      <Heart size={12} fill={isEssential ? 'currentColor' : 'none'} />
+                      Essential
+                    </button>
                   </div>
                 </div>
                 <div className="field">
@@ -389,17 +400,6 @@ export default function TaskInspector({
                     ))}
                   </select>
                 </div>
-              </div>
-
-              <div className="field">
-                <button
-                  type="button"
-                  className={`btn ${isEssential ? 'btn-sage' : 'btn-soft'}`}
-                  onClick={() => setIsEssential((v) => !v)}
-                >
-                  <Heart size={14} fill={isEssential ? 'currentColor' : 'none'} />
-                  {isEssential ? 'Essential' : 'Mark Essential'}
-                </button>
               </div>
             </>
           ) : (
@@ -451,7 +451,7 @@ export default function TaskInspector({
               </div>
 
               <div className="field">
-                <label className="field-label">Energy</label>
+                <label className="field-label">Energy / Priority</label>
                 <div className="pill-rail">
                   {[
                     { id: 'low', label: 'Low', cls: 'sage' },
@@ -461,19 +461,30 @@ export default function TaskInspector({
                     <button
                       key={e.id}
                       type="button"
-                      className={`filter-pill ${energy === e.id ? `active ${e.cls}` : ''}`}
-                      onClick={() => setEnergy(e.id)}
+                      className={`filter-pill ${!isEssential && energy === e.id ? `active ${e.cls}` : ''}`}
+                      onClick={() => {
+                        setIsEssential(false);
+                        setEnergy(e.id);
+                      }}
                     >
                       {e.label}
                     </button>
                   ))}
+                  <button
+                    type="button"
+                    className={`filter-pill ${isEssential ? 'active sage' : ''}`}
+                    onClick={() => setIsEssential(true)}
+                  >
+                    <Heart size={12} fill={isEssential ? 'currentColor' : 'none'} />
+                    Essential
+                  </button>
                 </div>
               </div>
 
               <RecurrencePicker value={recurrence} onChange={setRecurrence} allowNone />
 
-              <div className="field" style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                {status === 'today' && (
+              {status === 'today' && (
+                <div className="field">
                   <button
                     type="button"
                     className={`btn ${isTop3 ? 'btn-primary' : 'btn-soft'}`}
@@ -482,16 +493,8 @@ export default function TaskInspector({
                     <Star size={14} fill={isTop3 ? 'currentColor' : 'none'} />
                     {isTop3 ? 'Pinned as Anchor' : 'Pin as Anchor'}
                   </button>
-                )}
-                <button
-                  type="button"
-                  className={`btn ${isEssential ? 'btn-sage' : 'btn-soft'}`}
-                  onClick={() => setIsEssential((v) => !v)}
-                >
-                  <Heart size={14} fill={isEssential ? 'currentColor' : 'none'} />
-                  {isEssential ? 'Essential' : 'Mark Essential'}
-                </button>
-              </div>
+                </div>
+              )}
 
               <div className="field">
                 <label className="field-label">Notes (optional)</label>

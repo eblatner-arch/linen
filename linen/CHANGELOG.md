@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.7.5
+- Made **Essential** mutually exclusive with **Low / Steady / Focus** energy levels in a single **Energy / Priority** row inside Task and Chore forms (removing the separate toggle button).
+- Hidden redundant energy chips on **Essential** items across **Today**, **Tasks**, and **Pick One For Me** — Essential items now always stay visible under any energy filter (`All`, `Low`, `Steady`, `Focus`) and in **Pick One For Me**.
+
 ## 1.7.4
 - Fixed `<input type="date">` overflowing the modal width on iPhone (`appearance: none`, `width: 100%`, `min-width: 0`, `overflow-x: hidden`), eliminating sideways sliding inside forms.
 - Locked iOS background scroll completely while any modal sheet is open (`position: fixed` body lock + `overscroll-behavior: none` + `touch-action: none` backdrop).
