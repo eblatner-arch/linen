@@ -7,6 +7,26 @@ import { isVoiceSupported, startVoiceCapture } from '../voice.js';
 const DEFAULT_ROOMS = ['Kitchen', 'Living', 'Bedroom', 'Bath', 'Laundry', 'Entry', 'General'];
 const DEFAULT_CHORE_RECURRENCE = { mode: 'after_completion', interval: 7, unit: 'days' };
 
+function addDaysIso(isoStr, days) {
+  const base = isoStr
+    ? (() => {
+        const [y, m, d] = isoStr.split('-').map(Number);
+        return new Date(y, m - 1, d);
+      })()
+    : new Date();
+  base.setDate(base.getDate() + days);
+  const y = base.getFullYear();
+  const m = String(base.getMonth() + 1).padStart(2, '0');
+  const d = String(base.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function formatShortIso(isoStr) {
+  if (!isoStr) return '';
+  const [y, m, d] = isoStr.split('-').map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}
+
 export default function TaskInspector({
   open,
   task,
@@ -100,6 +120,9 @@ export default function TaskInspector({
     setNudgeTarget(currentUser?.member === 'partner' ? 'primary' : 'partner');
     setNudgeMsg(task ? `Quick heads up: ${task.title}` : '');
   }, [open, task, isCreate, defaultStatus, currentUser?.member]);
+
+  const effectiveToday = todayStr || addDaysIso('', 0);
+  const tomorrowStr = addDaysIso(effectiveToday, 1);
 
   const recurrenceValid =
     isCreate && createKind === 'chore'
@@ -456,25 +479,66 @@ export default function TaskInspector({
                 )}
               </div>
 
-              <div className="field">
-                <button
-                  type="button"
-                  className={`btn ${isTop3 ? 'btn-primary' : 'btn-soft'}`}
-                  onClick={() => setIsTop3((v) => !v)}
-                >
-                  <Star size={14} fill={isTop3 ? 'currentColor' : 'none'} />
-                  {choreNextDueDate && todayStr && choreNextDueDate > todayStr
-                    ? isTop3
-                      ? `Pre-pinned for ${(() => {
-                          const [y, m, d] = choreNextDueDate.split('-').map(Number);
-                          return new Date(y, m - 1, d).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-                        })()}`
-                      : 'Pre-pin as Anchor'
-                    : isTop3
-                      ? 'Pinned as Anchor'
-                      : 'Pin as Anchor'}
-                </button>
-              </div>
+              {(() => {
+                const isPinnedToday = isTop3 && (!choreNextDueDate || choreNextDueDate <= effectiveToday);
+                const isPinnedTomorrow = isTop3 && choreNextDueDate === tomorrowStr;
+                const isCustomFuture = Boolean(choreNextDueDate && choreNextDueDate > tomorrowStr);
+                const isPinnedFuture = isTop3 && isCustomFuture;
+                return (
+                  <div className="field">
+                    <label className="field-label">Anchor</label>
+                    <div className="pill-rail">
+                      <button
+                        type="button"
+                        className={`btn btn-sm ${isPinnedToday ? 'btn-primary' : 'btn-soft'}`}
+                        onClick={() => {
+                          if (isPinnedToday) {
+                            setIsTop3(false);
+                          } else {
+                            setIsTop3(true);
+                            if (choreNextDueDate && choreNextDueDate > effectiveToday) {
+                              setChoreNextDueDate(effectiveToday);
+                            }
+                          }
+                        }}
+                      >
+                        <Star size={14} fill={isPinnedToday ? 'currentColor' : 'none'} />
+                        Pin today
+                      </button>
+                      <button
+                        type="button"
+                        className={`btn btn-sm ${isPinnedTomorrow ? 'btn-primary' : 'btn-soft'}`}
+                        onClick={() => {
+                          if (isPinnedTomorrow) {
+                            setIsTop3(false);
+                          } else {
+                            setIsTop3(true);
+                            setChoreNextDueDate(tomorrowStr);
+                          }
+                        }}
+                      >
+                        <Star size={14} fill={isPinnedTomorrow ? 'currentColor' : 'none'} />
+                        Pin tomorrow
+                      </button>
+                      {isCustomFuture && (
+                        <button
+                          type="button"
+                          className={`btn btn-sm ${isPinnedFuture ? 'btn-primary' : 'btn-soft'}`}
+                          onClick={() => setIsTop3((v) => !v)}
+                        >
+                          <Star size={14} fill={isPinnedFuture ? 'currentColor' : 'none'} />
+                          Pre-pin for {formatShortIso(choreNextDueDate)}
+                        </button>
+                      )}
+                    </div>
+                    {isPinnedTomorrow && (
+                      <div className="card-meta" style={{ marginTop: 6 }}>
+                        Moves off today’s plate &amp; skips tonight’s wind-down — lands in tomorrow’s Anchors.
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               <div className="field">
                 <label className="field-label">Notes (optional)</label>
@@ -589,29 +653,62 @@ export default function TaskInspector({
               <RecurrencePicker value={recurrence} onChange={setRecurrence} allowNone />
 
               {status === 'today' && (() => {
-                const isFuture = Boolean(dueDate && todayStr && dueDate > todayStr);
-                const futureLabel = isFuture
-                  ? (() => {
-                      const [y, m, d] = dueDate.split('-').map(Number);
-                      return new Date(y, m - 1, d).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-                    })()
-                  : '';
+                const isPinnedToday = isTop3 && (!dueDate || dueDate <= effectiveToday);
+                const isPinnedTomorrow = isTop3 && dueDate === tomorrowStr;
+                const isCustomFuture = Boolean(dueDate && dueDate > tomorrowStr);
+                const isPinnedFuture = isTop3 && isCustomFuture;
                 return (
                   <div className="field">
-                    <button
-                      type="button"
-                      className={`btn ${isTop3 ? 'btn-primary' : 'btn-soft'}`}
-                      onClick={() => setIsTop3((v) => !v)}
-                    >
-                      <Star size={14} fill={isTop3 ? 'currentColor' : 'none'} />
-                      {isFuture
-                        ? isTop3
-                          ? `Pre-pinned for ${futureLabel}`
-                          : 'Pre-pin as Anchor'
-                        : isTop3
-                          ? 'Pinned as Anchor'
-                          : 'Pin as Anchor'}
-                    </button>
+                    <label className="field-label">Anchor</label>
+                    <div className="pill-rail">
+                      <button
+                        type="button"
+                        className={`btn btn-sm ${isPinnedToday ? 'btn-primary' : 'btn-soft'}`}
+                        onClick={() => {
+                          if (isPinnedToday) {
+                            setIsTop3(false);
+                          } else {
+                            setIsTop3(true);
+                            if (dueDate && dueDate > effectiveToday) {
+                              setDueDate(effectiveToday);
+                            }
+                          }
+                        }}
+                      >
+                        <Star size={14} fill={isPinnedToday ? 'currentColor' : 'none'} />
+                        Pin today
+                      </button>
+                      <button
+                        type="button"
+                        className={`btn btn-sm ${isPinnedTomorrow ? 'btn-primary' : 'btn-soft'}`}
+                        onClick={() => {
+                          if (isPinnedTomorrow) {
+                            setIsTop3(false);
+                          } else {
+                            setIsTop3(true);
+                            setDueDate(tomorrowStr);
+                          }
+                        }}
+                      >
+                        <Star size={14} fill={isPinnedTomorrow ? 'currentColor' : 'none'} />
+                        Pin tomorrow
+                      </button>
+                      {isCustomFuture && (
+                        <button
+                          type="button"
+                          className={`btn btn-sm ${isPinnedFuture ? 'btn-primary' : 'btn-soft'}`}
+                          onClick={() => setIsTop3((v) => !v)}
+                        >
+                          <Star size={14} fill={isPinnedFuture ? 'currentColor' : 'none'} />
+                          Pre-pin for {formatShortIso(dueDate)}
+                        </button>
+                      )}
+                    </div>
+                    {isPinnedTomorrow && (
+                      <div className="card-meta" style={{ marginTop: 6 }}>
+                        Moves off today’s plate &amp; skips tonight’s wind-down — lands in tomorrow’s Anchors.
+                      </div>
+                    )}
                   </div>
                 );
               })()}

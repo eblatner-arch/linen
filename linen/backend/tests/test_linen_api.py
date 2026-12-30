@@ -1241,3 +1241,58 @@ def test_per_person_independent_reminder_schedules(client):
         json={"title": "Clean stove", "room": "Kitchen", "is_top3": True},
     ).json()
     assert pinned_chore["is_top3"] is True
+
+
+def test_chore_pin_tomorrow_skips_evening_and_anchors_tomorrow(client):
+    from linen.backend.db import get_conn
+    from linen.backend.services import compose_evening_digest, compose_morning_digest, local_today
+
+    for task in client.get("/api/tasks").json():
+        client.delete(f"/api/tasks/{task['id']}")
+    for chore in client.get("/api/chores").json():
+        client.delete(f"/api/chores/{chore['id']}")
+    for rt in client.get("/api/routines").json():
+        client.delete(f"/api/routines/{rt['id']}")
+
+    today = local_today("America/New_York")
+    today_str = today.isoformat()
+    tomorrow_str = (today + timedelta(days=1)).isoformat()
+
+    chore = client.post(
+        "/api/chores",
+        json={
+            "title": "Deep clean pantry",
+            "room": "Kitchen",
+            "owner": "primary",
+            "is_essential": True,
+            "essential_time": "anytime",
+            "next_due_date": today_str,
+        },
+    ).json()
+    assert chore["freshness_state"] == "ready"
+
+    with get_conn() as conn:
+        evening_before = compose_evening_digest(conn, "America/New_York", target="primary")
+    assert evening_before is not None
+    assert "Deep clean pantry" in evening_before[1]
+
+    # Pin for tomorrow: moves off today, skips tonight's wind-down, preserves Anchor pin
+    patched = client.patch(
+        f"/api/chores/{chore['id']}",
+        json={"next_due_date": tomorrow_str, "is_top3": True},
+    ).json()
+    assert patched["freshness_state"] == "soon"
+    assert patched["status_label"] == "Due tomorrow"
+    assert patched["is_top3"] is True
+
+    with get_conn() as conn:
+        evening_after = compose_evening_digest(conn, "America/New_York", target="primary")
+    assert evening_after is None or "Deep clean pantry" not in evening_after[1]
+
+    # Simulate tomorrow morning arriving (due date == today, is_top3 still True)
+    client.patch(f"/api/chores/{chore['id']}", json={"next_due_date": today_str})
+    with get_conn() as conn:
+        morning_tomorrow = compose_morning_digest(conn, "America/New_York", target="primary")
+    assert morning_tomorrow is not None
+    assert "Anchors:" in morning_tomorrow[1]
+    assert "Deep clean pantry" in morning_tomorrow[1]

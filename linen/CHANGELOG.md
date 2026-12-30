@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.9.3
+- **Pin today / Pin tomorrow Anchors:** Replaced the single `Pin as Anchor` toggle in **Edit / New chore** (`ChoreModal`) and **Add to Linen** (`TaskInspector` for both **Task** and **Home chore**) with **`Pin today`** and **`Pin tomorrow`** buttons (plus **`Pre-pin for <date>`** when a later date is chosen).
+  - Tapping **`Pin tomorrow`** moves the item off today's plate, keeps it out of tonight's **Evening Wind-Down** notification, and stages it to land in tomorrow's **Today's Anchor** and **Morning Check-In**.
+- Added **`Push to Tomorrow`** inside **Edit chore** (without pinning) for chores currently due today.
+- Added a subtle **`Anchor · Tomorrow`** chip on pre-pinned future chore cards in the **Home** tab.
+
 ## 1.9.2
 - Added **`Pin as Anchor` / `Pre-pin as Anchor`** directly inside **New / Edit chore** (`ChoreModal`) and **Add to Linen → Home chore**, plus a quick-pin star button on every chore card in the **Home** tab (`POST /api/chores` now persists `is_top3`).
 

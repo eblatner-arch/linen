@@ -1,10 +1,30 @@
 import React, { useEffect, useState } from 'react';
-import { Bell, Heart, Send, Star, Trash2 } from 'lucide-react';
+import { Bell, CalendarArrowUp, Heart, Send, Star, Trash2 } from 'lucide-react';
 import { ConfirmModal, SheetModal } from './SheetModal.jsx';
 import RecurrencePicker, { isRecurrenceValid, sanitizeRecurrenceForSubmit } from './RecurrencePicker.jsx';
 
 const DEFAULT_ROOMS = ['Kitchen', 'Living', 'Bedroom', 'Bath', 'Laundry', 'Entry', 'General'];
 const DEFAULT_RECURRENCE = { mode: 'after_completion', interval: 7, unit: 'days' };
+
+function addDaysIso(isoStr, days) {
+  const base = isoStr
+    ? (() => {
+        const [y, m, d] = isoStr.split('-').map(Number);
+        return new Date(y, m - 1, d);
+      })()
+    : new Date();
+  base.setDate(base.getDate() + days);
+  const y = base.getFullYear();
+  const m = String(base.getMonth() + 1).padStart(2, '0');
+  const d = String(base.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function formatShortIso(isoStr) {
+  if (!isoStr) return '';
+  const [y, m, d] = isoStr.split('-').map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}
 
 export default function ChoreModal({
   open,
@@ -72,6 +92,13 @@ export default function ChoreModal({
     setNudgeTarget(currentUser?.member === 'partner' ? 'primary' : 'partner');
     setNudgeMsg(chore ? `Whenever you have a minute: ${chore.title}` : '');
   }, [open, chore, currentUser?.member]);
+
+  const effectiveToday = todayStr || addDaysIso('', 0);
+  const tomorrowStr = addDaysIso(effectiveToday, 1);
+  const isPinnedToday = isTop3 && (!nextDueDate || nextDueDate <= effectiveToday);
+  const isPinnedTomorrow = isTop3 && nextDueDate === tomorrowStr;
+  const isCustomFuture = Boolean(nextDueDate && nextDueDate > tomorrowStr);
+  const isPinnedFuture = isTop3 && isCustomFuture;
 
   const recurrenceValid = isRecurrenceValid(recurrence);
   const canSubmit = Boolean(title.trim() && recurrenceValid);
@@ -252,23 +279,56 @@ export default function ChoreModal({
           </div>
 
           <div className="field">
-            <button
-              type="button"
-              className={`btn ${isTop3 ? 'btn-primary' : 'btn-soft'}`}
-              onClick={() => setIsTop3((v) => !v)}
-            >
-              <Star size={14} fill={isTop3 ? 'currentColor' : 'none'} />
-              {nextDueDate && todayStr && nextDueDate > todayStr
-                ? isTop3
-                  ? `Pre-pinned for ${(() => {
-                      const [y, m, d] = nextDueDate.split('-').map(Number);
-                      return new Date(y, m - 1, d).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-                    })()}`
-                  : 'Pre-pin as Anchor'
-                : isTop3
-                  ? 'Pinned as Anchor'
-                  : 'Pin as Anchor'}
-            </button>
+            <label className="field-label">Anchor</label>
+            <div className="pill-rail">
+              <button
+                type="button"
+                className={`btn btn-sm ${isPinnedToday ? 'btn-primary' : 'btn-soft'}`}
+                onClick={() => {
+                  if (isPinnedToday) {
+                    setIsTop3(false);
+                  } else {
+                    setIsTop3(true);
+                    if (nextDueDate && nextDueDate > effectiveToday) {
+                      setNextDueDate(effectiveToday);
+                    }
+                  }
+                }}
+              >
+                <Star size={14} fill={isPinnedToday ? 'currentColor' : 'none'} />
+                Pin today
+              </button>
+              <button
+                type="button"
+                className={`btn btn-sm ${isPinnedTomorrow ? 'btn-primary' : 'btn-soft'}`}
+                onClick={() => {
+                  if (isPinnedTomorrow) {
+                    setIsTop3(false);
+                  } else {
+                    setIsTop3(true);
+                    setNextDueDate(tomorrowStr);
+                  }
+                }}
+              >
+                <Star size={14} fill={isPinnedTomorrow ? 'currentColor' : 'none'} />
+                Pin tomorrow
+              </button>
+              {isCustomFuture && (
+                <button
+                  type="button"
+                  className={`btn btn-sm ${isPinnedFuture ? 'btn-primary' : 'btn-soft'}`}
+                  onClick={() => setIsTop3((v) => !v)}
+                >
+                  <Star size={14} fill={isPinnedFuture ? 'currentColor' : 'none'} />
+                  Pre-pin for {formatShortIso(nextDueDate)}
+                </button>
+              )}
+            </div>
+            {isPinnedTomorrow && (
+              <div className="card-meta" style={{ marginTop: 6 }}>
+                Moves off today’s plate &amp; skips tonight’s wind-down — lands in tomorrow’s Anchors.
+              </div>
+            )}
           </div>
 
           <div className="field">
@@ -282,18 +342,32 @@ export default function ChoreModal({
             />
           </div>
 
-          {isEdit && onSendNudge && (
-            <div style={{ paddingTop: 2 }}>
-              <button
-                type="button"
-                className="btn btn-sm btn-soft"
-                onClick={() => setNudgeOpen((v) => !v)}
-              >
-                <Bell size={14} /> Send gentle nudge
-              </button>
+          {isEdit && (onSendNudge || !chore.next_due_date || chore.next_due_date <= effectiveToday) && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, paddingTop: 2 }}>
+              {(!chore.next_due_date || chore.next_due_date <= effectiveToday) && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-soft"
+                  onClick={() => {
+                    onUpdate(chore.id, { next_due_date: tomorrowStr, is_top3: false });
+                    onClose();
+                  }}
+                >
+                  <CalendarArrowUp size={14} /> Push to Tomorrow
+                </button>
+              )}
+              {onSendNudge && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-soft"
+                  onClick={() => setNudgeOpen((v) => !v)}
+                >
+                  <Bell size={14} /> Send gentle nudge
+                </button>
+              )}
 
-              {nudgeOpen && (
-                <div className="nudge-tray">
+              {onSendNudge && nudgeOpen && (
+                <div className="nudge-tray" style={{ width: '100%' }}>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                     <span className="field-label" style={{ margin: 0 }}>Send to</span>
                     <div className="segmented">

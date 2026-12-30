@@ -174,6 +174,12 @@ export default function ChoresView({
                         <span className={`chip ${ownerChipClass(c.owner)}`}>
                           {ownerLabel(c.owner, settings)}
                         </span>
+                        {c.is_top3 && c.freshness_state !== 'ready' && (
+                          <span className="chip fig" style={{ gap: 4 }}>
+                            <Star size={10} fill="currentColor" />
+                            {c.days_until_due === 1 ? 'Anchor · Tomorrow' : 'Anchor'}
+                          </span>
+                        )}
                       </div>
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
