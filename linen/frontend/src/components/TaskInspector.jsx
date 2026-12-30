@@ -126,6 +126,7 @@ export default function TaskInspector({
         energy: isEssential ? 'low' : energy,
         est_minutes: Number(estMinutes) || 10,
         owner,
+        is_top3: isTop3,
         is_essential: isEssential,
         essential_time: isEssential ? essentialTime : 'anytime',
       });
@@ -453,6 +454,26 @@ export default function TaskInspector({
                     ))}
                   </div>
                 )}
+              </div>
+
+              <div className="field">
+                <button
+                  type="button"
+                  className={`btn ${isTop3 ? 'btn-primary' : 'btn-soft'}`}
+                  onClick={() => setIsTop3((v) => !v)}
+                >
+                  <Star size={14} fill={isTop3 ? 'currentColor' : 'none'} />
+                  {choreNextDueDate && todayStr && choreNextDueDate > todayStr
+                    ? isTop3
+                      ? `Pre-pinned for ${(() => {
+                          const [y, m, d] = choreNextDueDate.split('-').map(Number);
+                          return new Date(y, m - 1, d).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+                        })()}`
+                      : 'Pre-pin as Anchor'
+                    : isTop3
+                      ? 'Pinned as Anchor'
+                      : 'Pin as Anchor'}
+                </button>
               </div>
 
               <div className="field">

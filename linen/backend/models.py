@@ -108,6 +108,7 @@ class ChoreCreate(BaseModel):
     energy: EnergyLevel = "low"
     est_minutes: int | None = Field(default=10, ge=1, le=480)
     owner: OwnerScope = "shared"
+    is_top3: bool = False
     is_essential: bool = False
     essential_time: EssentialTime = "anytime"
 

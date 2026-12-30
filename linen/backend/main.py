@@ -125,7 +125,7 @@ async def lifespan(_app: FastAPI):
             pass
 
 
-app = FastAPI(title="Linen — Daily Rhythm & Home", version="1.9.1", lifespan=lifespan)
+app = FastAPI(title="Linen — Daily Rhythm & Home", version="1.9.2", lifespan=lifespan)
 
 
 def _current_user(request: Request, settings: dict[str, str]) -> dict[str, Any]:
@@ -699,8 +699,8 @@ async def create_chore(body: ChoreCreate, request: Request) -> dict[str, Any]:
             next_due = compute_next_occurrence(rec, today, inclusive=True)
         cur = conn.execute(
             """INSERT INTO chores
-               (title, room, notes, cadence_type, interval_days, weekdays_json, energy, est_minutes, owner, next_due_date, recurrence_json, is_essential, essential_time, is_active, created_at, is_sample)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 0)""",
+               (title, room, notes, cadence_type, interval_days, weekdays_json, energy, est_minutes, owner, next_due_date, recurrence_json, is_top3, is_essential, essential_time, is_active, created_at, is_sample)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 0)""",
             (
                 body.title.strip(),
                 body.room.strip() or "General",
@@ -713,6 +713,7 @@ async def create_chore(body: ChoreCreate, request: Request) -> dict[str, Any]:
                 body.owner,
                 next_due.isoformat(),
                 json.dumps(rec),
+                1 if body.is_top3 else 0,
                 1 if body.is_essential else 0,
                 body.essential_time if body.is_essential else "anytime",
                 now_iso,

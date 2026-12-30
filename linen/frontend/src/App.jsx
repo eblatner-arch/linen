@@ -969,6 +969,7 @@ export default function App() {
             data={data}
             ownerFilter={ownerFilter}
             onCompleteChore={handleCompleteChore}
+            onToggleChoreTop3={handleToggleChoreTop3}
             onOpenNewChore={() => setChoreModal({ open: true, chore: null })}
             onEditChore={(chore) => setChoreModal({ open: true, chore })}
             onToggleRoutineStep={handleToggleRoutineStep}
@@ -1086,6 +1087,7 @@ export default function App() {
       <ChoreModal
         open={choreModal.open}
         chore={choreModal.chore}
+        todayStr={data.today}
         rooms={data.rooms || []}
         settings={data.settings}
         currentUser={data.current_user}

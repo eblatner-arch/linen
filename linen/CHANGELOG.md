@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.9.2
+- Added **`Pin as Anchor` / `Pre-pin as Anchor`** directly inside **New / Edit chore** (`ChoreModal`) and **Add to Linen → Home chore**, plus a quick-pin star button on every chore card in the **Home** tab (`POST /api/chores` now persists `is_top3`).
+
 ## 1.9.1
 - Added a compact **Room filter** bar on the **Today** page right under the energy strip — dynamically populated only with rooms that currently have chores due today (with item counts, tapping again resets to `All rooms`).
 

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Bell, Heart, Send, Trash2 } from 'lucide-react';
+import { Bell, Heart, Send, Star, Trash2 } from 'lucide-react';
 import { ConfirmModal, SheetModal } from './SheetModal.jsx';
 import RecurrencePicker, { isRecurrenceValid, sanitizeRecurrenceForSubmit } from './RecurrencePicker.jsx';
 
@@ -9,6 +9,7 @@ const DEFAULT_RECURRENCE = { mode: 'after_completion', interval: 7, unit: 'days'
 export default function ChoreModal({
   open,
   chore,
+  todayStr = '',
   rooms = [],
   settings,
   currentUser,
@@ -28,6 +29,7 @@ export default function ChoreModal({
   const [energy, setEnergy] = useState('low');
   const [estMinutes, setEstMinutes] = useState(10);
   const [owner, setOwner] = useState('shared');
+  const [isTop3, setIsTop3] = useState(false);
   const [isEssential, setIsEssential] = useState(false);
   const [essentialTime, setEssentialTime] = useState('anytime');
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -49,6 +51,7 @@ export default function ChoreModal({
       setEnergy(chore.energy || 'low');
       setEstMinutes(chore.est_minutes || 10);
       setOwner(chore.owner || 'shared');
+      setIsTop3(Boolean(chore.is_top3));
       setIsEssential(Boolean(chore.is_essential));
       setEssentialTime(chore.essential_time || 'anytime');
     } else {
@@ -60,6 +63,7 @@ export default function ChoreModal({
       setEnergy('low');
       setEstMinutes(10);
       setOwner('shared');
+      setIsTop3(false);
       setIsEssential(false);
       setEssentialTime('anytime');
     }
@@ -84,6 +88,7 @@ export default function ChoreModal({
       energy: isEssential ? 'low' : energy,
       est_minutes: Number(estMinutes) || 10,
       owner,
+      is_top3: isTop3,
       is_essential: isEssential,
       essential_time: isEssential ? essentialTime : 'anytime',
     };
@@ -244,6 +249,26 @@ export default function ChoreModal({
                 ))}
               </div>
             )}
+          </div>
+
+          <div className="field">
+            <button
+              type="button"
+              className={`btn ${isTop3 ? 'btn-primary' : 'btn-soft'}`}
+              onClick={() => setIsTop3((v) => !v)}
+            >
+              <Star size={14} fill={isTop3 ? 'currentColor' : 'none'} />
+              {nextDueDate && todayStr && nextDueDate > todayStr
+                ? isTop3
+                  ? `Pre-pinned for ${(() => {
+                      const [y, m, d] = nextDueDate.split('-').map(Number);
+                      return new Date(y, m - 1, d).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+                    })()}`
+                  : 'Pre-pin as Anchor'
+                : isTop3
+                  ? 'Pinned as Anchor'
+                  : 'Pin as Anchor'}
+            </button>
           </div>
 
           <div className="field">

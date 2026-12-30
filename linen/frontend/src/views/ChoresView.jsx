@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Check, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import { Check, Plus, RotateCcw, Star, Trash2 } from 'lucide-react';
 import { ownerChipClass, ownerLabel } from './TodayView.jsx';
 import { ConfirmModal, SheetModal } from '../components/SheetModal.jsx';
 
@@ -15,6 +15,7 @@ export default function ChoresView({
   data,
   ownerFilter,
   onCompleteChore,
+  onToggleChoreTop3,
   onOpenNewChore,
   onEditChore,
   onToggleRoutineStep,
@@ -175,13 +176,27 @@ export default function ChoresView({
                         </span>
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      className={`btn btn-sm ${c.freshness_state === 'ready' ? 'btn-primary' : 'btn-sage'}`}
-                      onClick={() => onCompleteChore(c)}
-                    >
-                      <Check size={13} /> Done
-                    </button>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      {onToggleChoreTop3 && (
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          style={{ width: 30, height: 30, color: c.is_top3 ? 'var(--accent)' : undefined }}
+                          onClick={() => onToggleChoreTop3(c)}
+                          title={c.is_top3 ? 'Unpin Anchor' : 'Pin as Anchor'}
+                          aria-label={c.is_top3 ? 'Unpin Anchor' : 'Pin as Anchor'}
+                        >
+                          <Star size={14} fill={c.is_top3 ? 'currentColor' : 'none'} />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className={`btn btn-sm ${c.freshness_state === 'ready' ? 'btn-primary' : 'btn-sage'}`}
+                        onClick={() => onCompleteChore(c)}
+                      >
+                        <Check size={13} /> Done
+                      </button>
+                    </div>
                   </div>
 
                   <div className="freshness-track" aria-hidden="true">

@@ -1234,3 +1234,10 @@ def test_per_person_independent_reminder_schedules(client):
     with get_conn() as conn:
         _title, msg = compose_evening_digest(conn, "America/New_York", target="primary")
     assert "(and 2 more)" in msg
+
+    # Creating a chore with is_top3=True persists the Anchor pin
+    pinned_chore = client.post(
+        "/api/chores",
+        json={"title": "Clean stove", "room": "Kitchen", "is_top3": True},
+    ).json()
+    assert pinned_chore["is_top3"] is True
