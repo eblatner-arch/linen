@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.9.1
+- Added a compact **Room filter** bar on the **Today** page right under the energy strip — dynamically populated only with rooms that currently have chores due today (with item counts, tapping again resets to `All rooms`).
+
 ## 1.9.0
 - **Independent per-person Morning & Evening reminders:** Split **Scheduled Gentle Reminders** in Settings into separate cards for each person (**{Primary}’s Reminders** and **{Partner}’s Reminders**), each with its own toggle, time, and **Send preview**. Each person only receives their own items + Shared items at their own schedule.
 - Updated notification overflow text from `(+X more)` to warmer **`(and X more)`** so it's clear when more items are waiting inside Linen.

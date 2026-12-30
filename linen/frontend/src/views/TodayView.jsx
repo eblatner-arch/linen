@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   ChevronDown,
@@ -290,6 +290,7 @@ export default function TodayView({
   const [anchorInput, setAnchorInput] = useState('');
   const [plateInput, setPlateInput] = useState('');
   const [plateFilter, setPlateFilter] = useState('all'); // 'all' | 'tasks' | 'chores'
+  const [roomFilter, setRoomFilter] = useState('all');
   const [essentialsOnly, setEssentialsOnly] = useState(false);
   const [staleDismissed, setStaleDismissed] = useState(false);
   const [doneOpen, setDoneOpen] = useState(false);
@@ -346,29 +347,59 @@ export default function TodayView({
     [data.tasks, todayStr, ownerFilter]
   );
 
-  const readyChores = useMemo(
+  const readyChoresAll = useMemo(
     () =>
       (data.chores || []).filter(
-        (c) =>
-          c.freshness_state === 'ready' &&
-          matchesOwner(c) &&
-          matchesEnergy(c) &&
-          matchesEssentials(c)
+        (c) => c.freshness_state === 'ready' && matchesOwner(c)
       ),
-    [data.chores, ownerFilter, energyFilter, essentialsOnly]
+    [data.chores, ownerFilter]
+  );
+
+  // Only list rooms that currently have ready chores due today
+  const { todayRooms, roomCounts } = useMemo(() => {
+    const counts = {};
+    for (const c of readyChoresAll) {
+      const r = (c.room || '').trim();
+      if (!r) continue;
+      counts[r] = (counts[r] || 0) + 1;
+    }
+    const configuredOrder = data.rooms || [];
+    const present = Object.keys(counts);
+    const ordered = [
+      ...configuredOrder.filter((r) => counts[r]),
+      ...present.filter((r) => !configuredOrder.includes(r)).sort(),
+    ];
+    return { todayRooms: ordered, roomCounts: counts };
+  }, [readyChoresAll, data.rooms]);
+
+  useEffect(() => {
+    if (roomFilter !== 'all' && !todayRooms.includes(roomFilter)) {
+      setRoomFilter('all');
+    }
+  }, [todayRooms, roomFilter]);
+
+  const readyChores = useMemo(
+    () =>
+      readyChoresAll.filter(
+        (c) =>
+          matchesEnergy(c) &&
+          matchesEssentials(c) &&
+          (roomFilter === 'all' || c.room === roomFilter)
+      ),
+    [readyChoresAll, energyFilter, essentialsOnly, roomFilter]
   );
 
   // Unified Today's Anchor (Top 3 tasks + pinned ready chores)
   const anchorItems = useMemo(
     () => [
-      ...todayTasks.filter((t) => t.is_top3).map((t) => ({ kind: 'task', item: t })),
+      ...(roomFilter === 'all' ? todayTasks.filter((t) => t.is_top3).map((t) => ({ kind: 'task', item: t })) : []),
       ...readyChores.filter((c) => c.is_top3).map((c) => ({ kind: 'chore', item: c })),
     ],
-    [todayTasks, readyChores]
+    [todayTasks, readyChores, roomFilter]
   );
 
   // Unified On Today's Plate (remaining tasks + ready chores)
-  const plateTasks = todayTasks.filter((t) => !t.is_top3);
+  const plateTasks = roomFilter === 'all' ? todayTasks.filter((t) => !t.is_top3) : [];
   const plateChores = readyChores.filter((c) => !c.is_top3);
   const plateItems = useMemo(() => {
     const out = [];
@@ -414,10 +445,10 @@ export default function TodayView({
   }, [data.tasks, data.chores, todayStr, ownerFilter]);
   const totalForWhisper = doneCount + openCountAllEnergy;
   const totalOpenMinutes = useMemo(() => {
-    const tMins = todayTasks.reduce((s, t) => s + (Number(t.est_minutes) || 0), 0);
+    const tMins = roomFilter === 'all' ? todayTasks.reduce((s, t) => s + (Number(t.est_minutes) || 0), 0) : 0;
     const cMins = readyChores.reduce((s, c) => s + (Number(c.est_minutes) || 0), 0);
     return tMins + cMins;
-  }, [todayTasks, readyChores]);
+  }, [todayTasks, readyChores, roomFilter]);
   const totalTimeLabel = formatTotalTime(totalOpenMinutes);
 
   const firstFocusTarget = useMemo(() => {
@@ -578,6 +609,31 @@ export default function TodayView({
           </button>
         </div>
       </div>
+
+      {/* Room Filter Bar (only rooms with chores due today) */}
+      {todayRooms.length > 0 && (
+        <div className="energy-bar" style={{ padding: '10px 14px', marginTop: -8 }}>
+          <div className="pill-rail" role="group" aria-label="Filter by room">
+            <button
+              type="button"
+              className={`filter-pill ${roomFilter === 'all' ? 'active' : ''}`}
+              onClick={() => setRoomFilter('all')}
+            >
+              All rooms
+            </button>
+            {todayRooms.map((r) => (
+              <button
+                key={r}
+                type="button"
+                className={`filter-pill ${roomFilter === r ? 'active clay' : ''}`}
+                onClick={() => setRoomFilter((cur) => (cur === r ? 'all' : r))}
+              >
+                {r} <span className="num" style={{ opacity: 0.72, fontSize: 11 }}>{roomCounts[r]}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       <div className={`today-grid ${activeRoutine ? '' : 'single-col'}`}>
         {/* Primary Unified Column */}
