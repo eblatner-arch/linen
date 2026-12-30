@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Bell, CalendarArrowUp, Check, Heart, ListTree, Mic, MicOff, Plus, Send, Star, Timer, Trash2, X } from 'lucide-react';
 import { SheetModal, ConfirmModal } from './SheetModal.jsx';
-import RecurrencePicker from './RecurrencePicker.jsx';
+import RecurrencePicker, { isRecurrenceValid, sanitizeRecurrenceForSubmit } from './RecurrencePicker.jsx';
 import { isVoiceSupported, startVoiceCapture } from '../voice.js';
 
 const DEFAULT_ROOMS = ['Kitchen', 'Living', 'Bedroom', 'Bath', 'Laundry', 'Entry', 'General'];
@@ -36,6 +36,7 @@ export default function TaskInspector({
   const [createKind, setCreateKind] = useState('task'); // 'task' | 'chore' | 'list'
   const [choreRoom, setChoreRoom] = useState(roomOptions[0] || 'Kitchen');
   const [choreRecurrence, setChoreRecurrence] = useState(DEFAULT_CHORE_RECURRENCE);
+  const [choreNextDueDate, setChoreNextDueDate] = useState('');
   const [listId, setListId] = useState(lists[0]?.id ?? '');
   const [title, setTitle] = useState('');
   const [notes, setNotes] = useState('');
@@ -67,6 +68,7 @@ export default function TaskInspector({
       setCreateKind('task');
       setChoreRoom((rooms.length > 0 ? rooms : DEFAULT_ROOMS)[0] || 'Kitchen');
       setChoreRecurrence(DEFAULT_CHORE_RECURRENCE);
+      setChoreNextDueDate('');
       setListId(lists[0]?.id ?? '');
       setTitle('');
       setNotes('');
@@ -99,16 +101,28 @@ export default function TaskInspector({
     setNudgeMsg(task ? `Quick heads up: ${task.title}` : '');
   }, [open, task, isCreate, defaultStatus, currentUser?.member]);
 
+  const recurrenceValid =
+    isCreate && createKind === 'chore'
+      ? isRecurrenceValid(choreRecurrence)
+      : isCreate && createKind === 'list'
+        ? true
+        : isRecurrenceValid(recurrence);
+
+  const canSubmit = Boolean(
+    title.trim() && recurrenceValid && !(isCreate && createKind === 'list' && !listId)
+  );
+
   const handleSave = (e) => {
     e?.preventDefault();
     const clean = title.trim();
-    if (!clean) return;
+    if (!clean || !recurrenceValid) return;
     if (isCreate && createKind === 'chore') {
       onCreateChore?.({
         title: clean,
         room: choreRoom || 'General',
         notes: notes.trim(),
-        recurrence: choreRecurrence,
+        recurrence: sanitizeRecurrenceForSubmit(choreRecurrence),
+        ...(choreNextDueDate ? { next_due_date: choreNextDueDate } : {}),
         energy: isEssential ? 'low' : energy,
         est_minutes: Number(estMinutes) || 10,
         owner,
@@ -128,6 +142,7 @@ export default function TaskInspector({
       onClose();
       return;
     }
+    const cleanRec = sanitizeRecurrenceForSubmit(recurrence);
     const payload = {
       title: clean,
       notes: notes.trim(),
@@ -139,7 +154,7 @@ export default function TaskInspector({
       est_minutes: Number(estMinutes) || 15,
       owner,
       ...(dueDate ? { due_date: dueDate } : {}),
-      ...(recurrence ? { recurrence } : !isCreate ? { clear_recurrence: true } : {}),
+      ...(cleanRec ? { recurrence: cleanRec } : !isCreate ? { clear_recurrence: true } : {}),
     };
     if (isCreate) {
       onCreate(payload);
@@ -173,7 +188,7 @@ export default function TaskInspector({
             : 'Save'
         }
         onPrimary={handleSave}
-        primaryDisabled={!title.trim() || (isCreate && createKind === 'list' && !listId)}
+        primaryDisabled={!canSubmit}
         footer={
           <>
             {!isCreate && (
@@ -193,7 +208,7 @@ export default function TaskInspector({
             <button
               type="button"
               className="btn btn-primary"
-              disabled={!title.trim() || (isCreate && createKind === 'list' && !listId)}
+              disabled={!canSubmit}
               onClick={handleSave}
             >
               {isCreate
@@ -363,54 +378,13 @@ export default function TaskInspector({
 
               <div className="field-row">
                 <div className="field">
-                  <label className="field-label">Energy / Priority</label>
-                  <div className="pill-rail">
-                    {[
-                      { id: 'low', label: 'Low', cls: 'sage' },
-                      { id: 'medium', label: 'Steady', cls: 'honey' },
-                      { id: 'high', label: 'Focus', cls: 'clay' },
-                    ].map((e) => (
-                      <button
-                        key={e.id}
-                        type="button"
-                        className={`filter-pill ${!isEssential && energy === e.id ? `active ${e.cls}` : ''}`}
-                        onClick={() => {
-                          setIsEssential(false);
-                          setEnergy(e.id);
-                        }}
-                      >
-                        {e.label}
-                      </button>
-                    ))}
-                    <button
-                      type="button"
-                      className={`filter-pill ${isEssential ? 'active sage' : ''}`}
-                      onClick={() => setIsEssential(true)}
-                    >
-                      <Heart size={12} fill={isEssential ? 'currentColor' : 'none'} />
-                      Essential
-                    </button>
-                  </div>
-                  {isEssential && (
-                    <div className="pill-rail" style={{ marginTop: 8 }}>
-                      <span style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginRight: 2 }}>When:</span>
-                      {[
-                        { id: 'anytime', label: 'Anytime' },
-                        { id: 'morning', label: 'Morning' },
-                        { id: 'evening', label: 'Evening' },
-                      ].map((w) => (
-                        <button
-                          key={w.id}
-                          type="button"
-                          className={`filter-pill ${essentialTime === w.id ? 'active sage' : ''}`}
-                          style={{ padding: '3px 10px', fontSize: 12 }}
-                          onClick={() => setEssentialTime(w.id)}
-                        >
-                          {w.label}
-                        </button>
-                      ))}
-                    </div>
-                  )}
+                  <label className="field-label">Next due date</label>
+                  <input
+                    type="date"
+                    className="input"
+                    value={choreNextDueDate}
+                    onChange={(e) => setChoreNextDueDate(e.target.value)}
+                  />
                 </div>
                 <div className="field">
                   <label className="field-label">Time estimate</label>
@@ -426,6 +400,69 @@ export default function TaskInspector({
                     ))}
                   </select>
                 </div>
+              </div>
+
+              <div className="field">
+                <label className="field-label">Energy / Priority</label>
+                <div className="pill-rail">
+                  {[
+                    { id: 'low', label: 'Low', cls: 'sage' },
+                    { id: 'medium', label: 'Steady', cls: 'honey' },
+                    { id: 'high', label: 'Focus', cls: 'clay' },
+                  ].map((e) => (
+                    <button
+                      key={e.id}
+                      type="button"
+                      className={`filter-pill ${!isEssential && energy === e.id ? `active ${e.cls}` : ''}`}
+                      onClick={() => {
+                        setIsEssential(false);
+                        setEssentialTime('anytime');
+                        setEnergy(e.id);
+                      }}
+                    >
+                      {e.label}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    className={`filter-pill ${isEssential ? 'active sage' : ''}`}
+                    onClick={() => setIsEssential(true)}
+                  >
+                    <Heart size={12} fill={isEssential ? 'currentColor' : 'none'} />
+                    Essential
+                  </button>
+                </div>
+                {isEssential && (
+                  <div className="pill-rail" style={{ marginTop: 8 }}>
+                    <span style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginRight: 2 }}>When:</span>
+                    {[
+                      { id: 'anytime', label: 'Anytime' },
+                      { id: 'morning', label: 'Morning' },
+                      { id: 'evening', label: 'Evening' },
+                    ].map((w) => (
+                      <button
+                        key={w.id}
+                        type="button"
+                        className={`filter-pill ${essentialTime === w.id ? 'active sage' : ''}`}
+                        style={{ padding: '3px 10px', fontSize: 12 }}
+                        onClick={() => setEssentialTime(w.id)}
+                      >
+                        {w.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="field">
+                <label className="field-label">Notes (optional)</label>
+                <textarea
+                  className="textarea"
+                  style={{ minHeight: 56 }}
+                  placeholder="Where the refill lives, preferred spray, etc."
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                />
               </div>
             </>
           ) : (

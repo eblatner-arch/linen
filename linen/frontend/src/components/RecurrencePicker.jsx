@@ -41,8 +41,39 @@ function ordinalStr(n) {
   return `${n}${{ 1: 'st', 2: 'nd', 3: 'rd' }[n % 10] || 'th'}`;
 }
 
+export function isRecurrenceValid(spec) {
+  if (!spec) return true;
+  const mode = spec.mode || 'after_completion';
+  if (mode === 'after_completion' || mode === 'fixed_interval') {
+    if (spec.interval === '' || spec.interval === null || spec.interval === undefined) return false;
+    const n = Number(spec.interval);
+    return Number.isInteger(n) && n >= 1 && n <= 365;
+  }
+  if (mode === 'yearly_date') {
+    if (spec.day === '' || spec.day === null || spec.day === undefined) return false;
+    const d = Number(spec.day);
+    return Number.isInteger(d) && d >= 1 && d <= 31;
+  }
+  return true;
+}
+
+export function sanitizeRecurrenceForSubmit(spec) {
+  if (!spec) return null;
+  const mode = spec.mode || 'after_completion';
+  if (mode === 'after_completion' || mode === 'fixed_interval') {
+    return { ...spec, interval: Math.max(1, Math.min(365, Number(spec.interval) || 1)) };
+  }
+  if (mode === 'yearly_date') {
+    return { ...spec, day: Math.max(1, Math.min(31, Number(spec.day) || 1)) };
+  }
+  return spec;
+}
+
 export function formatRecurrenceSummary(spec) {
   if (!spec) return 'Does not repeat';
+  if (!isRecurrenceValid(spec)) {
+    return spec.mode === 'yearly_date' ? 'Enter a day (1–31)' : 'Enter a number (1–365)';
+  }
   const mode = spec.mode || 'after_completion';
   if (mode === 'after_completion' || mode === 'fixed_interval') {
     const interval = Math.max(1, Number(spec.interval) || 1);
@@ -193,18 +224,20 @@ export default function RecurrencePicker({ value, onChange, allowNone = false })
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <span style={{ fontSize: 13, color: 'var(--ink-soft)' }}>Every</span>
               <input
-                type="number"
-                min={1}
-                max={365}
+                type="text"
+                inputMode="numeric"
+                pattern="[0-9]*"
                 className="input"
                 style={{ width: 82, padding: '7px 10px', background: 'var(--bg-surface)' }}
-                value={active.interval ?? 1}
-                onChange={(e) =>
+                value={active.interval === '' || active.interval === null || active.interval === undefined ? '' : String(active.interval)}
+                onChange={(e) => {
+                  const raw = e.target.value.replace(/\D/g, '');
                   onChange({
                     ...active,
-                    interval: Math.max(1, Number(e.target.value) || 1),
-                  })
-                }
+                    interval: raw === '' ? '' : Math.min(365, Number(raw)),
+                  });
+                }}
+                placeholder="1"
               />
               <select
                 className="select"
@@ -354,20 +387,34 @@ export default function RecurrencePicker({ value, onChange, allowNone = false })
                 ))}
               </select>
               <input
-                type="number"
-                min={1}
-                max={31}
+                type="text"
+                inputMode="numeric"
+                pattern="[0-9]*"
                 className="input"
                 style={{ width: 72, padding: '7px 10px', background: 'var(--bg-surface)' }}
-                value={active.day ?? 1}
-                onChange={(e) =>
-                  onChange({ ...active, day: Math.max(1, Math.min(31, Number(e.target.value) || 1)) })
-                }
+                value={active.day === '' || active.day === null || active.day === undefined ? '' : String(active.day)}
+                onChange={(e) => {
+                  const raw = e.target.value.replace(/\D/g, '');
+                  onChange({
+                    ...active,
+                    day: raw === '' ? '' : Math.min(31, Number(raw)),
+                  });
+                }}
+                placeholder="1"
               />
             </div>
           )}
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, color: 'var(--accent)', fontWeight: 500 }}>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 6,
+              fontSize: 12.5,
+              color: isRecurrenceValid(active) ? 'var(--accent)' : 'var(--clay)',
+              fontWeight: 500,
+            }}
+          >
             <RefreshCw size={12} />
             {formatRecurrenceSummary(active)}
           </div>

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Bell, Heart, Send, Trash2 } from 'lucide-react';
 import { ConfirmModal, SheetModal } from './SheetModal.jsx';
-import RecurrencePicker from './RecurrencePicker.jsx';
+import RecurrencePicker, { isRecurrenceValid, sanitizeRecurrenceForSubmit } from './RecurrencePicker.jsx';
 
 const DEFAULT_ROOMS = ['Kitchen', 'Living', 'Bedroom', 'Bath', 'Laundry', 'Entry', 'General'];
 const DEFAULT_RECURRENCE = { mode: 'after_completion', interval: 7, unit: 'days' };
@@ -69,14 +69,17 @@ export default function ChoreModal({
     setNudgeMsg(chore ? `Whenever you have a minute: ${chore.title}` : '');
   }, [open, chore, currentUser?.member]);
 
+  const recurrenceValid = isRecurrenceValid(recurrence);
+  const canSubmit = Boolean(title.trim() && recurrenceValid);
+
   const handleSave = (e) => {
     e?.preventDefault();
-    if (!title.trim()) return;
+    if (!title.trim() || !recurrenceValid) return;
     const payload = {
       title: title.trim(),
       room: room.trim() || 'General',
       notes: notes.trim(),
-      recurrence,
+      recurrence: sanitizeRecurrenceForSubmit(recurrence),
       ...(nextDueDate ? { next_due_date: nextDueDate } : {}),
       energy: isEssential ? 'low' : energy,
       est_minutes: Number(estMinutes) || 10,
@@ -100,7 +103,7 @@ export default function ChoreModal({
         title={isEdit ? 'Edit chore' : 'New home chore'}
         primaryLabel={isEdit ? 'Save' : 'Add Chore'}
         onPrimary={handleSave}
-        primaryDisabled={!title.trim()}
+        primaryDisabled={!canSubmit}
         footer={
           <>
             {isEdit && (
@@ -116,7 +119,7 @@ export default function ChoreModal({
             <button type="button" className="btn btn-soft" onClick={onClose}>
               Cancel
             </button>
-            <button type="button" className="btn btn-primary" onClick={handleSave}>
+            <button type="button" className="btn btn-primary" disabled={!canSubmit} onClick={handleSave}>
               {isEdit ? 'Save' : 'Add Chore'}
             </button>
           </>
@@ -175,15 +178,18 @@ export default function ChoreModal({
               />
             </div>
             <div className="field">
-              <label className="field-label">Minutes</label>
-              <input
-                type="number"
-                min={1}
-                max={240}
-                className="input"
+              <label className="field-label">Time estimate</label>
+              <select
+                className="select"
                 value={estMinutes}
-                onChange={(e) => setEstMinutes(e.target.value)}
-              />
+                onChange={(e) => setEstMinutes(Number(e.target.value))}
+              >
+                {[2, 5, 10, 15, 20, 30, 45, 60].map((m) => (
+                  <option key={m} value={m}>
+                    {m} min
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
 
@@ -243,6 +249,7 @@ export default function ChoreModal({
             <label className="field-label">Notes (optional)</label>
             <textarea
               className="textarea"
+              style={{ minHeight: 56 }}
               placeholder="Where the refill lives, preferred spray, etc."
               value={notes}
               onChange={(e) => setNotes(e.target.value)}

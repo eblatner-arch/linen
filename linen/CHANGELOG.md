@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.8.2
+- Unified **Add to Linen → Home chore** with **New home chore** so both show the exact same fields & order (`Chore`, `Room / Zone`, `Who`, `Repeat`, `Next due date`, `Time estimate`, `Energy / Priority`, `Notes`).
+- Fixed numeric recurrence inputs (`Every ___ days/weeks/months/years` and yearly day) to use numeric text input (`inputMode="numeric"`) so you can clear `1` freely and type `2` without highlighting — and disabled Save/Add while the number is empty or invalid.
+
 ## 1.8.1
 - Fixed **Send preview** ignoring an unsaved person selection in the Morning/Evening reminder dropdowns by passing `target_override` and auto-saving reminder person/time changes immediately.
 - Notification error messages now show the member's real name (e.g., `No PWA device or HA notify service set for Marie.`) instead of internal `"primary"` / `"partner"`.
