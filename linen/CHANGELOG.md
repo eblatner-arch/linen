@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.9.5
+- Collapsed the **`Pinned for tomorrow`** tray inside **Today's Anchor** by default so tomorrow's plans stay tucked away until you tap to peek.
+
 ## 1.9.4
 - Added a collapsible **`Pinned for tomorrow`** sub-section right inside **Today's Anchor** on the **Today** tab showing any tasks or chores pre-pinned for tomorrow (or later, labeled `Pre-pinned anchors`), with tap-to-edit and one-tap star unpinning.
 - Added an **`Anchor`** chip next to pre-pinned tasks inside the **Upcoming** tray on **Today**.

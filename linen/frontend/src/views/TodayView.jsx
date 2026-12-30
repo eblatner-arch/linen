@@ -309,7 +309,7 @@ export default function TodayView({
   const [staleDismissed, setStaleDismissed] = useState(false);
   const [doneOpen, setDoneOpen] = useState(false);
   const [upcomingOpen, setUpcomingOpen] = useState(false);
-  const [tomorrowAnchorsOpen, setTomorrowAnchorsOpen] = useState(true);
+  const [tomorrowAnchorsOpen, setTomorrowAnchorsOpen] = useState(false);
 
   const primaryName = settings.primary_member_name || 'Me';
   const partnerName = settings.partner_member_name || 'Partner';
