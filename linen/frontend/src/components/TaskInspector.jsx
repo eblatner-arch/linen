@@ -189,6 +189,7 @@ export default function TaskInspector({
         }
         onPrimary={handleSave}
         primaryDisabled={!canSubmit}
+        hasUnsavedChanges={Boolean(isCreate && (title.trim() || notes.trim()))}
         footer={
           <>
             {!isCreate && (

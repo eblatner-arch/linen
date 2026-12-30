@@ -104,6 +104,7 @@ export default function ChoreModal({
         primaryLabel={isEdit ? 'Save' : 'Add Chore'}
         onPrimary={handleSave}
         primaryDisabled={!canSubmit}
+        hasUnsavedChanges={Boolean(!isEdit && (title.trim() || notes.trim()))}
         footer={
           <>
             {isEdit && (

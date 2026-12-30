@@ -125,7 +125,7 @@ async def lifespan(_app: FastAPI):
             pass
 
 
-app = FastAPI(title="Linen — Daily Rhythm & Home", version="1.8.2", lifespan=lifespan)
+app = FastAPI(title="Linen — Daily Rhythm & Home", version="1.8.3", lifespan=lifespan)
 
 
 def _current_user(request: Request, settings: dict[str, str]) -> dict[str, Any]:

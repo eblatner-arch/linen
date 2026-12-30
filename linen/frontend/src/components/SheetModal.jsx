@@ -12,12 +12,14 @@ export function SheetModal({
   onPrimary,
   primaryDisabled = false,
   fullHeightMobile = false,
+  hasUnsavedChanges = false,
 }) {
   const [vp, setVp] = useState(null); // { height, keyboardHeight, keyboardOpen }
   const [dragY, setDragY] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
   const bodyRef = useRef(null);
-  const dragRef = useRef({ active: false, fromBody: false, startY: 0, startTime: 0, dy: 0 });
+  const dragRef = useRef({ active: false, startY: 0, startTime: 0, dy: 0 });
   const hasTopActions = Boolean(primaryLabel && onPrimary);
   const useFullHeight = fullHeightMobile || hasTopActions;
 
@@ -26,6 +28,7 @@ export function SheetModal({
       setVp(null);
       setDragY(0);
       setIsDragging(false);
+      setConfirmDiscard(false);
       return;
     }
 
@@ -83,30 +86,30 @@ export function SheetModal({
       setVp(null);
       setDragY(0);
       setIsDragging(false);
+      setConfirmDiscard(false);
     };
   }, [open, onClose]);
 
   if (!open) return null;
+
+  const requestGentleClose = () => {
+    if (hasUnsavedChanges) {
+      setConfirmDiscard(true);
+    } else {
+      onClose?.();
+    }
+  };
 
   const handleTouchStart = (e) => {
     const touch = e.touches?.[0];
     if (!touch) return;
     const target = e.target;
     if (target.closest?.('button, input, textarea, select, a')) return;
+    // Strictly allow swipe-to-dismiss only from the top grabber/header bar
     const inHeader = Boolean(target.closest?.('.sheet-grab, .modal-head'));
-    const inBody = Boolean(target.closest?.('.modal-body'));
     if (inHeader) {
       dragRef.current = {
         active: true,
-        fromBody: false,
-        startY: touch.clientY,
-        startTime: Date.now(),
-        dy: 0,
-      };
-    } else if (inBody && bodyRef.current && bodyRef.current.scrollTop <= 0) {
-      dragRef.current = {
-        active: true,
-        fromBody: true,
         startY: touch.clientY,
         startTime: Date.now(),
         dy: 0,
@@ -122,13 +125,7 @@ export function SheetModal({
     const touch = e.touches?.[0];
     if (!touch) return;
     const dy = touch.clientY - d.startY;
-    if (d.fromBody && (dy < 0 || (bodyRef.current && bodyRef.current.scrollTop > 0))) {
-      d.active = false;
-      setIsDragging(false);
-      setDragY(0);
-      return;
-    }
-    if (dy > 0) {
+    if (dy >= 10) {
       d.dy = dy;
       setIsDragging(true);
       setDragY(dy);
@@ -140,13 +137,13 @@ export function SheetModal({
     if (!d.active) return;
     const elapsed = Math.max(1, Date.now() - d.startTime);
     const vel = d.dy / elapsed;
-    const shouldClose = d.dy > 90 || (d.dy > 45 && vel > 0.45);
+    const shouldClose = d.dy > 130 || (d.dy > 80 && vel > 0.65);
     d.active = false;
     d.dy = 0;
     setIsDragging(false);
     setDragY(0);
     if (shouldClose) {
-      onClose?.();
+      requestGentleClose();
     }
   };
 
@@ -170,7 +167,7 @@ export function SheetModal({
           ? { paddingBottom: `${vp.keyboardHeight + 54}px` }
           : undefined
       }
-      onMouseDown={(e) => e.target === e.currentTarget && onClose?.()}
+      onMouseDown={(e) => e.target === e.currentTarget && requestGentleClose()}
     >
       <div
         className={`modal-sheet${hasTopActions ? ' has-mobile-top-actions' : ''}`}
@@ -212,6 +209,43 @@ export function SheetModal({
             </>
           )}
         </div>
+        {confirmDiscard && (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
+              padding: '10px 18px',
+              background: 'var(--accent-soft)',
+              borderBottom: '1px solid var(--hairline)',
+              flexWrap: 'wrap',
+            }}
+          >
+            <span style={{ fontSize: 13.5, fontWeight: 500, color: 'var(--ink)' }}>
+              Discard unsaved changes?
+            </span>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button
+                type="button"
+                className="btn btn-soft btn-sm"
+                onClick={() => setConfirmDiscard(false)}
+              >
+                Keep editing
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger-soft btn-sm"
+                onClick={() => {
+                  setConfirmDiscard(false);
+                  onClose?.();
+                }}
+              >
+                Discard
+              </button>
+            </div>
+          </div>
+        )}
         <div ref={bodyRef} className="modal-body">{children}</div>
         {footer ? <div className="modal-foot">{footer}</div> : null}
       </div>

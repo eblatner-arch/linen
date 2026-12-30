@@ -233,6 +233,7 @@ export default function ListsView({
         primaryLabel="Create"
         onPrimary={handleCreateList}
         primaryDisabled={!newListName.trim()}
+        hasUnsavedChanges={Boolean(newListName.trim())}
         footer={
           <>
             <button type="button" className="btn btn-soft" onClick={() => setNewListOpen(false)}>

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.8.3
+- Restricted **swipe-down-to-dismiss** strictly to the top grabber/header bar (never inside the scrollable form body) and raised the swipe threshold so light touches never close a sheet mid-entry.
+- Added **unsaved-draft protection**: accidentally swiping down or tapping outside while creating an item with text now asks **`Discard unsaved changes?` (`Keep editing` / `Discard`)** instead of closing and losing your draft.
+
 ## 1.8.2
 - Unified **Add to Linen → Home chore** with **New home chore** so both show the exact same fields & order (`Chore`, `Room / Zone`, `Who`, `Repeat`, `Next due date`, `Time estimate`, `Energy / Priority`, `Notes`).
 - Fixed numeric recurrence inputs (`Every ___ days/weeks/months/years` and yearly day) to use numeric text input (`inputMode="numeric"`) so you can clear `1` freely and type `2` without highlighting — and disabled Save/Add while the number is empty or invalid.
