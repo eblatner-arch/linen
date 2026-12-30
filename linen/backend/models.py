@@ -220,6 +220,14 @@ class SettingsPatch(BaseModel):
     notify_evening_enabled: bool | None = None
     notify_evening_time: str | None = None
     notify_evening_target: NotifyTarget | None = None
+    notify_primary_morning_enabled: bool | None = None
+    notify_primary_morning_time: str | None = None
+    notify_primary_evening_enabled: bool | None = None
+    notify_primary_evening_time: str | None = None
+    notify_partner_morning_enabled: bool | None = None
+    notify_partner_morning_time: str | None = None
+    notify_partner_evening_enabled: bool | None = None
+    notify_partner_evening_time: str | None = None
     notify_handoff_enabled: bool | None = None
     notify_handoff_lists: bool | None = None
     gemini_api_key: str | None = None

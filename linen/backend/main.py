@@ -125,7 +125,7 @@ async def lifespan(_app: FastAPI):
             pass
 
 
-app = FastAPI(title="Linen — Daily Rhythm & Home", version="1.8.3", lifespan=lifespan)
+app = FastAPI(title="Linen — Daily Rhythm & Home", version="1.9.0", lifespan=lifespan)
 
 
 def _current_user(request: Request, settings: dict[str, str]) -> dict[str, Any]:
@@ -1312,13 +1312,32 @@ async def patch_settings(body: SettingsPatch) -> dict[str, str]:
                 val = val[len("notify.") :]
             elif k == "notify_app_url":
                 val = val.rstrip("/")
-            elif k in ("notify_morning_time", "notify_evening_time"):
+            elif k.endswith("_morning_time") or k.endswith("_evening_time"):
                 h, m = parse_hhmm(val, (8, 30) if "morning" in k else (20, 30))
                 val = f"{h:02d}:{m:02d}"
             conn.execute(
                 "INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                 (k, val),
             )
+        # Keep legacy notify_morning_* / notify_evening_* callers mirrored into per-person keys
+        latest = get_settings_dict(conn)
+        for kind in ("morning", "evening"):
+            legacy_keys = (f"notify_{kind}_enabled", f"notify_{kind}_time", f"notify_{kind}_target")
+            if any(lk in data for lk in legacy_keys):
+                tgt = latest.get(f"notify_{kind}_target", "primary")
+                en = latest.get(f"notify_{kind}_enabled", "0")
+                tm = latest.get(f"notify_{kind}_time", "08:30" if kind == "morning" else "20:30")
+                for who in ("primary", "partner"):
+                    if f"notify_{who}_{kind}_enabled" not in data:
+                        conn.execute(
+                            "INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                            (f"notify_{who}_{kind}_enabled", en if tgt in (who, "both") else "0"),
+                        )
+                    if f"notify_{who}_{kind}_time" not in data and tgt in (who, "both"):
+                        conn.execute(
+                            "INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                            (f"notify_{who}_{kind}_time", tm),
+                        )
         updated = sanitize_settings_for_client(get_settings_dict(conn))
     await _emit("settings")
     return updated

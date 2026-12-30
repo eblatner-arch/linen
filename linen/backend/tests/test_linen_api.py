@@ -1170,3 +1170,67 @@ def test_essential_time_and_smart_morning_evening_digests(client):
     ).json()
     assert "Wash car" in p_override["message"]
     assert "Call dentist" not in p_override["message"]
+
+
+def test_per_person_independent_reminder_schedules(client):
+    import asyncio
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from linen.backend.services import compose_evening_digest, run_scheduled_notifications_tick
+    from linen.backend.db import get_conn
+
+    for task in client.get("/api/tasks").json():
+        client.delete(f"/api/tasks/{task['id']}")
+    for chore in client.get("/api/chores").json():
+        client.delete(f"/api/chores/{chore['id']}")
+    for rt in client.get("/api/routines").json():
+        client.delete(f"/api/routines/{rt['id']}")
+
+    client.patch(
+        "/api/settings",
+        json={
+            "primary_notify_service": "mobile_app_primary",
+            "partner_notify_service": "mobile_app_partner",
+            "notify_primary_morning_enabled": True,
+            "notify_primary_morning_time": "08:00",
+            "notify_partner_morning_enabled": True,
+            "notify_partner_morning_time": "09:30",
+        },
+    )
+    client.post("/api/tasks", json={"title": "Primary errand", "status": "today", "owner": "primary"})
+    client.post("/api/tasks", json={"title": "Partner errand", "status": "today", "owner": "partner"})
+    client.post("/api/tasks", json={"title": "Shared errand", "status": "today", "owner": "shared"})
+
+    sent = []
+
+    async def fake_dispatch(svc, title, message, url=None, tag=None):
+        sent.append((svc, message))
+        return {"sent": True, "detail": "mocked"}
+
+    # At 08:00 -> ONLY primary fires with primary + shared
+    tz = ZoneInfo("America/New_York")
+    asyncio.run(run_scheduled_notifications_tick(now_override=datetime(2026, 12, 30, 8, 2, tzinfo=tz), dispatcher=fake_dispatch))
+    assert len(sent) == 1
+    assert sent[0][0] == "mobile_app_primary"
+    assert "Primary errand" in sent[0][1]
+    assert "Shared errand" in sent[0][1]
+    assert "Partner errand" not in sent[0][1]
+
+    # At 09:30 -> ONLY partner fires with partner + shared
+    sent.clear()
+    asyncio.run(run_scheduled_notifications_tick(now_override=datetime(2026, 12, 30, 9, 32, tzinfo=tz), dispatcher=fake_dispatch))
+    assert len(sent) == 1
+    assert sent[0][0] == "mobile_app_partner"
+    assert "Partner errand" in sent[0][1]
+    assert "Shared errand" in sent[0][1]
+    assert "Primary errand" not in sent[0][1]
+
+    # Overflow phrasing uses "(and X more)"
+    for i in range(5):
+        client.post(
+            "/api/tasks",
+            json={"title": f"Night ess {i}", "status": "today", "owner": "primary", "is_essential": True, "essential_time": "evening"},
+        )
+    with get_conn() as conn:
+        _title, msg = compose_evening_digest(conn, "America/New_York", target="primary")
+    assert "(and 2 more)" in msg

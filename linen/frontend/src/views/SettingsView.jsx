@@ -46,13 +46,31 @@ export default function SettingsView({
   const [partnerNotify, setPartnerNotify] = useState(settings?.partner_notify_service || '');
   const [appUrl, setAppUrl] = useState(settings?.notify_app_url || '');
 
-  const [morningEnabled, setMorningEnabled] = useState(settings?.notify_morning_enabled === '1');
-  const [morningTime, setMorningTime] = useState(settings?.notify_morning_time || '08:30');
-  const [morningTarget, setMorningTarget] = useState(settings?.notify_morning_target || 'primary');
+  const [primaryMorningEnabled, setPrimaryMorningEnabled] = useState(
+    settings?.notify_primary_morning_enabled === '1'
+  );
+  const [primaryMorningTime, setPrimaryMorningTime] = useState(
+    settings?.notify_primary_morning_time || '08:30'
+  );
+  const [primaryEveningEnabled, setPrimaryEveningEnabled] = useState(
+    settings?.notify_primary_evening_enabled === '1'
+  );
+  const [primaryEveningTime, setPrimaryEveningTime] = useState(
+    settings?.notify_primary_evening_time || '20:30'
+  );
 
-  const [eveningEnabled, setEveningEnabled] = useState(settings?.notify_evening_enabled === '1');
-  const [eveningTime, setEveningTime] = useState(settings?.notify_evening_time || '20:30');
-  const [eveningTarget, setEveningTarget] = useState(settings?.notify_evening_target || 'primary');
+  const [partnerMorningEnabled, setPartnerMorningEnabled] = useState(
+    settings?.notify_partner_morning_enabled === '1'
+  );
+  const [partnerMorningTime, setPartnerMorningTime] = useState(
+    settings?.notify_partner_morning_time || '08:30'
+  );
+  const [partnerEveningEnabled, setPartnerEveningEnabled] = useState(
+    settings?.notify_partner_evening_enabled === '1'
+  );
+  const [partnerEveningTime, setPartnerEveningTime] = useState(
+    settings?.notify_partner_evening_time || '20:30'
+  );
 
   const [handoffEnabled, setHandoffEnabled] = useState(settings?.notify_handoff_enabled === '1');
   const [handoffLists, setHandoffLists] = useState(settings?.notify_handoff_lists === '1');
@@ -105,12 +123,14 @@ export default function SettingsView({
     setPrimaryNotify(settings?.primary_notify_service || '');
     setPartnerNotify(settings?.partner_notify_service || '');
     setAppUrl(settings?.notify_app_url || '');
-    setMorningEnabled(settings?.notify_morning_enabled === '1');
-    setMorningTime(settings?.notify_morning_time || '08:30');
-    setMorningTarget(settings?.notify_morning_target || 'primary');
-    setEveningEnabled(settings?.notify_evening_enabled === '1');
-    setEveningTime(settings?.notify_evening_time || '20:30');
-    setEveningTarget(settings?.notify_evening_target || 'primary');
+    setPrimaryMorningEnabled(settings?.notify_primary_morning_enabled === '1');
+    setPrimaryMorningTime(settings?.notify_primary_morning_time || '08:30');
+    setPrimaryEveningEnabled(settings?.notify_primary_evening_enabled === '1');
+    setPrimaryEveningTime(settings?.notify_primary_evening_time || '20:30');
+    setPartnerMorningEnabled(settings?.notify_partner_morning_enabled === '1');
+    setPartnerMorningTime(settings?.notify_partner_morning_time || '08:30');
+    setPartnerEveningEnabled(settings?.notify_partner_evening_enabled === '1');
+    setPartnerEveningTime(settings?.notify_partner_evening_time || '20:30');
     setHandoffEnabled(settings?.notify_handoff_enabled === '1');
     setHandoffLists(settings?.notify_handoff_lists === '1');
     const syncedModel = settings?.gemini_model || 'gemini-3.1-flash-lite';
@@ -129,12 +149,14 @@ export default function SettingsView({
       primary_notify_service: primaryNotify.trim(),
       partner_notify_service: partnerNotify.trim(),
       notify_app_url: appUrl.trim(),
-      notify_morning_enabled: morningEnabled,
-      notify_morning_time: morningTime,
-      notify_morning_target: morningTarget,
-      notify_evening_enabled: eveningEnabled,
-      notify_evening_time: eveningTime,
-      notify_evening_target: eveningTarget,
+      notify_primary_morning_enabled: primaryMorningEnabled,
+      notify_primary_morning_time: primaryMorningTime,
+      notify_primary_evening_enabled: primaryEveningEnabled,
+      notify_primary_evening_time: primaryEveningTime,
+      notify_partner_morning_enabled: partnerMorningEnabled,
+      notify_partner_morning_time: partnerMorningTime,
+      notify_partner_evening_enabled: partnerEveningEnabled,
+      notify_partner_evening_time: partnerEveningTime,
       notify_handoff_enabled: handoffEnabled,
       notify_handoff_lists: handoffLists,
       gemini_model: effectiveGeminiModel,
@@ -179,11 +201,10 @@ export default function SettingsView({
     }
   };
 
-  const handlePreview = async (kind) => {
-    const targetOverride = kind === 'morning' ? morningTarget : eveningTarget;
-    const res = await onPreviewNotify(kind, targetOverride);
+  const handlePreview = async (kind, member) => {
+    const res = await onPreviewNotify(kind, member);
     if (res) {
-      setPreviewInfo((prev) => ({ ...prev, [kind]: res }));
+      setPreviewInfo((prev) => ({ ...prev, [`${member}:${kind}`]: res }));
     }
   };
 
@@ -519,109 +540,165 @@ export default function SettingsView({
 
               <div className="notify-section-label">Scheduled Gentle Reminders</div>
 
-              {/* Morning Check-In */}
-              <div className="notify-rule">
-                <div className="notify-rule-head">
-                  <div>
-                    <div className="notify-rule-title">Morning Check-In</div>
-                    <div className="notify-rule-desc">
-                      Highlights today’s specific tasks &amp; ready chores for this person — skips if clear.
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={morningEnabled}
-                    aria-label="Toggle Morning Check-In"
-                    className={`toggle-switch ${morningEnabled ? 'on' : ''}`}
-                    onClick={() => quickToggle('notify_morning_enabled', !morningEnabled, setMorningEnabled)}
-                  />
-                </div>
-                <div className="notify-rule-controls">
-                  <input
-                    type="time"
-                    className="input"
-                    style={{ width: 130, padding: '6px 10px' }}
-                    value={morningTime}
-                    onChange={(e) => quickToggle('notify_morning_time', e.target.value, setMorningTime)}
-                  />
-                  <select
-                    className="select"
-                    style={{ width: 'auto', minWidth: 120, padding: '6px 10px' }}
-                    value={morningTarget}
-                    onChange={(e) => quickToggle('notify_morning_target', e.target.value, setMorningTarget)}
+              {[
+                {
+                  member: 'primary',
+                  name: primaryName,
+                  morningEnabled: primaryMorningEnabled,
+                  setMorningEnabled: setPrimaryMorningEnabled,
+                  morningTime: primaryMorningTime,
+                  setMorningTime: setPrimaryMorningTime,
+                  eveningEnabled: primaryEveningEnabled,
+                  setEveningEnabled: setPrimaryEveningEnabled,
+                  eveningTime: primaryEveningTime,
+                  setEveningTime: setPrimaryEveningTime,
+                },
+                {
+                  member: 'partner',
+                  name: partnerName,
+                  morningEnabled: partnerMorningEnabled,
+                  setMorningEnabled: setPartnerMorningEnabled,
+                  morningTime: partnerMorningTime,
+                  setMorningTime: setPartnerMorningTime,
+                  eveningEnabled: partnerEveningEnabled,
+                  setEveningEnabled: setPartnerEveningEnabled,
+                  eveningTime: partnerEveningTime,
+                  setEveningTime: setPartnerEveningTime,
+                },
+              ].map((person) => (
+                <div
+                  key={person.member}
+                  style={{
+                    marginBottom: 16,
+                    paddingBottom: person.member === 'primary' ? 14 : 0,
+                    borderBottom: person.member === 'primary' ? '1px solid var(--hairline)' : 'none',
+                  }}
+                >
+                  <div
+                    style={{
+                      fontSize: 13,
+                      fontWeight: 600,
+                      color: 'var(--ink)',
+                      marginBottom: 8,
+                    }}
                   >
-                    <option value="primary">{primaryName}</option>
-                    <option value="partner">{partnerName}</option>
-                    <option value="both">Both</option>
-                  </select>
-                  <button
-                    type="button"
-                    className="btn btn-soft btn-sm"
-                    style={{ marginLeft: 'auto' }}
-                    onClick={() => handlePreview('morning')}
-                  >
-                    <Send size={12} /> Send preview
-                  </button>
-                </div>
-                {previewInfo.morning && (
-                  <div className="preview-note">
-                    <strong>{previewInfo.morning.title}:</strong> {previewInfo.morning.message}
+                    {person.name}’s Reminders{' '}
+                    <span style={{ fontWeight: 400, color: 'var(--ink-muted)' }}>
+                      · {person.name} + Shared items
+                    </span>
                   </div>
-                )}
-              </div>
 
-              {/* Evening Wind-Down */}
-              <div className="notify-rule">
-                <div className="notify-rule-head">
-                  <div>
-                    <div className="notify-rule-title">Evening Wind-Down</div>
-                    <div className="notify-rule-desc">
-                      Bedtime safety net for unfinished evening essentials &amp; routines — skips if all done.
+                  {/* Morning Check-In */}
+                  <div className="notify-rule">
+                    <div className="notify-rule-head">
+                      <div>
+                        <div className="notify-rule-title">Morning Check-In</div>
+                        <div className="notify-rule-desc">
+                          Highlights today’s specific tasks &amp; ready chores — skips if clear.
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={person.morningEnabled}
+                        aria-label={`Toggle ${person.name} Morning Check-In`}
+                        className={`toggle-switch ${person.morningEnabled ? 'on' : ''}`}
+                        onClick={() =>
+                          quickToggle(
+                            `notify_${person.member}_morning_enabled`,
+                            !person.morningEnabled,
+                            person.setMorningEnabled
+                          )
+                        }
+                      />
                     </div>
+                    <div className="notify-rule-controls">
+                      <input
+                        type="time"
+                        className="input"
+                        style={{ width: 130, padding: '6px 10px' }}
+                        value={person.morningTime}
+                        onChange={(e) =>
+                          quickToggle(
+                            `notify_${person.member}_morning_time`,
+                            e.target.value,
+                            person.setMorningTime
+                          )
+                        }
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-soft btn-sm"
+                        style={{ marginLeft: 'auto' }}
+                        onClick={() => handlePreview('morning', person.member)}
+                      >
+                        <Send size={12} /> Send preview
+                      </button>
+                    </div>
+                    {previewInfo[`${person.member}:morning`] && (
+                      <div className="preview-note">
+                        <strong>{previewInfo[`${person.member}:morning`].title}:</strong>{' '}
+                        {previewInfo[`${person.member}:morning`].message}
+                      </div>
+                    )}
                   </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={eveningEnabled}
-                    aria-label="Toggle Evening Wind-Down"
-                    className={`toggle-switch ${eveningEnabled ? 'on' : ''}`}
-                    onClick={() => quickToggle('notify_evening_enabled', !eveningEnabled, setEveningEnabled)}
-                  />
-                </div>
-                <div className="notify-rule-controls">
-                  <input
-                    type="time"
-                    className="input"
-                    style={{ width: 130, padding: '6px 10px' }}
-                    value={eveningTime}
-                    onChange={(e) => quickToggle('notify_evening_time', e.target.value, setEveningTime)}
-                  />
-                  <select
-                    className="select"
-                    style={{ width: 'auto', minWidth: 120, padding: '6px 10px' }}
-                    value={eveningTarget}
-                    onChange={(e) => quickToggle('notify_evening_target', e.target.value, setEveningTarget)}
-                  >
-                    <option value="primary">{primaryName}</option>
-                    <option value="partner">{partnerName}</option>
-                    <option value="both">Both</option>
-                  </select>
-                  <button
-                    type="button"
-                    className="btn btn-soft btn-sm"
-                    style={{ marginLeft: 'auto' }}
-                    onClick={() => handlePreview('evening')}
-                  >
-                    <Send size={12} /> Send preview
-                  </button>
-                </div>
-                {previewInfo.evening && (
-                  <div className="preview-note">
-                    <strong>{previewInfo.evening.title}:</strong> {previewInfo.evening.message}
+
+                  {/* Evening Wind-Down */}
+                  <div className="notify-rule">
+                    <div className="notify-rule-head">
+                      <div>
+                        <div className="notify-rule-title">Evening Wind-Down</div>
+                        <div className="notify-rule-desc">
+                          Bedtime safety net for unfinished evening essentials &amp; routines — skips if all done.
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={person.eveningEnabled}
+                        aria-label={`Toggle ${person.name} Evening Wind-Down`}
+                        className={`toggle-switch ${person.eveningEnabled ? 'on' : ''}`}
+                        onClick={() =>
+                          quickToggle(
+                            `notify_${person.member}_evening_enabled`,
+                            !person.eveningEnabled,
+                            person.setEveningEnabled
+                          )
+                        }
+                      />
+                    </div>
+                    <div className="notify-rule-controls">
+                      <input
+                        type="time"
+                        className="input"
+                        style={{ width: 130, padding: '6px 10px' }}
+                        value={person.eveningTime}
+                        onChange={(e) =>
+                          quickToggle(
+                            `notify_${person.member}_evening_time`,
+                            e.target.value,
+                            person.setEveningTime
+                          )
+                        }
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-soft btn-sm"
+                        style={{ marginLeft: 'auto' }}
+                        onClick={() => handlePreview('evening', person.member)}
+                      >
+                        <Send size={12} /> Send preview
+                      </button>
+                    </div>
+                    {previewInfo[`${person.member}:evening`] && (
+                      <div className="preview-note">
+                        <strong>{previewInfo[`${person.member}:evening`].title}:</strong>{' '}
+                        {previewInfo[`${person.member}:evening`].message}
+                      </div>
+                    )}
                   </div>
-                )}
-              </div>
+                </div>
+              ))}
 
               <div className="notify-section-label">Household Handoff Alerts</div>
               <div className="notify-rule">

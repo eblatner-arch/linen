@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.9.0
+- **Independent per-person Morning & Evening reminders:** Split **Scheduled Gentle Reminders** in Settings into separate cards for each person (**{Primary}’s Reminders** and **{Partner}’s Reminders**), each with its own toggle, time, and **Send preview**. Each person only receives their own items + Shared items at their own schedule.
+- Updated notification overflow text from `(+X more)` to warmer **`(and X more)`** so it's clear when more items are waiting inside Linen.
+
 ## 1.8.3
 - Restricted **swipe-down-to-dismiss** strictly to the top grabber/header bar (never inside the scrollable form body) and raised the swipe threshold so light touches never close a sheet mid-entry.
 - Added **unsaved-draft protection**: accidentally swiping down or tapping outside while creating an item with text now asks **`Discard unsaved changes?` (`Keep editing` / `Discard`)** instead of closing and losing your draft.

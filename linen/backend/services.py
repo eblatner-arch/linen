@@ -575,11 +575,11 @@ def compose_morning_digest(
         parts.append(f"Anchors: {', '.join(anchors)}")
     if notable_tasks:
         preview = ", ".join(notable_tasks[:2])
-        extra = f" (+{len(notable_tasks) - 2} more)" if len(notable_tasks) > 2 else ""
+        extra = f" (and {len(notable_tasks) - 2} more)" if len(notable_tasks) > 2 else ""
         parts.append(f"Today: {preview}{extra}")
     if notable_chores:
         preview = ", ".join(notable_chores[:2])
-        extra = f" (+{len(notable_chores) - 2} more)" if len(notable_chores) > 2 else ""
+        extra = f" (and {len(notable_chores) - 2} more)" if len(notable_chores) > 2 else ""
         parts.append(f"Home: {preview}{extra}")
     if morning_essentials_count > 0:
         parts.append(f"{morning_essentials_count} essential{'s' if morning_essentials_count != 1 else ''}")
@@ -637,7 +637,7 @@ def compose_evening_digest(
         return None
 
     preview = ", ".join(remaining[:3])
-    extra = f" (+{len(remaining) - 3} more)" if len(remaining) > 3 else ""
+    extra = f" (and {len(remaining) - 3} more)" if len(remaining) > 3 else ""
     return (
         "Linen · Evening wind-down",
         f"Still open tonight: {preview}{extra}.",
@@ -1010,30 +1010,52 @@ async def run_scheduled_notifications_tick(
         checks = [
             (
                 "morning",
-                "notify_morning_enabled",
-                "notify_morning_time",
+                "primary",
+                "notify_primary_morning_enabled",
+                "notify_primary_morning_time",
                 (8, 30),
-                "notify_morning_target",
-                "notify_last_morning_date",
+                "notify_primary_last_morning_date",
                 "today",
-                "linen-morning",
+                "linen-morning-primary",
                 compose_morning_digest,
             ),
             (
                 "evening",
-                "notify_evening_enabled",
-                "notify_evening_time",
+                "primary",
+                "notify_primary_evening_enabled",
+                "notify_primary_evening_time",
                 (20, 30),
-                "notify_evening_target",
-                "notify_last_evening_date",
-                "chores",
-                "linen-evening",
+                "notify_primary_last_evening_date",
+                "today",
+                "linen-evening-primary",
+                compose_evening_digest,
+            ),
+            (
+                "morning",
+                "partner",
+                "notify_partner_morning_enabled",
+                "notify_partner_morning_time",
+                (8, 30),
+                "notify_partner_last_morning_date",
+                "today",
+                "linen-morning-partner",
+                compose_morning_digest,
+            ),
+            (
+                "evening",
+                "partner",
+                "notify_partner_evening_enabled",
+                "notify_partner_evening_time",
+                (20, 30),
+                "notify_partner_last_evening_date",
+                "today",
+                "linen-evening-partner",
                 compose_evening_digest,
             ),
         ]
 
         pending_dispatches: list[tuple[str, str, str, str, str, str, str]] = []
-        for kind, en_key, tm_key, fallback_hm, tgt_key, last_key, tab, tag, composer in checks:
+        for kind, target, en_key, tm_key, fallback_hm, last_key, tab, tag, composer in checks:
             if settings.get(en_key, "0") != "1":
                 continue
             if settings.get(last_key, "") == today_iso:
@@ -1046,14 +1068,13 @@ async def run_scheduled_notifications_tick(
                 "INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                 (last_key, today_iso),
             )
-            target = settings.get(tgt_key, "primary")
             digest = composer(conn, tz_name, target=target)
             if digest is None:
-                events.append({"kind": kind, "skipped": True, "reason": "nothing_pending"})
+                events.append({"kind": kind, "target": target, "skipped": True, "reason": "nothing_pending"})
                 continue
             title, message = digest
             pending_dispatches.append(
-                (kind, target, title, message, "today", tag, last_key)
+                (kind, target, title, message, tab, tag, last_key)
             )
 
     for kind, target, title, message, tab, tag, _last_key in pending_dispatches:
@@ -1066,7 +1087,7 @@ async def run_scheduled_notifications_tick(
             tag=tag,
             dispatcher=dispatcher,
         )
-        events.append({"kind": kind, "title": title, "message": message, "results": results})
+        events.append({"kind": kind, "target": target, "title": title, "message": message, "results": results})
     return events
 
 

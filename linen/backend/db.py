@@ -225,6 +225,18 @@ def init_db() -> None:
             "notify_evening_enabled": "0",
             "notify_evening_time": "20:30",
             "notify_evening_target": "primary",
+            "notify_primary_morning_enabled": "0",
+            "notify_primary_morning_time": "08:30",
+            "notify_primary_last_morning_date": "",
+            "notify_primary_evening_enabled": "0",
+            "notify_primary_evening_time": "20:30",
+            "notify_primary_last_evening_date": "",
+            "notify_partner_morning_enabled": "0",
+            "notify_partner_morning_time": "08:30",
+            "notify_partner_last_morning_date": "",
+            "notify_partner_evening_enabled": "0",
+            "notify_partner_evening_time": "20:30",
+            "notify_partner_last_evening_date": "",
             "notify_handoff_enabled": "0",
             "notify_handoff_lists": "0",
             "notify_last_morning_date": "",
@@ -238,6 +250,33 @@ def init_db() -> None:
             conn.execute(
                 "INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)",
                 (k, v),
+            )
+
+        # Migrate legacy shared reminder settings into per-person keys once
+        migrated_pp = conn.execute(
+            "SELECT value FROM settings WHERE key = 'notify_per_person_migrated'"
+        ).fetchone()
+        if not migrated_pp:
+            existing_s = {
+                r["key"]: r["value"]
+                for r in conn.execute("SELECT key, value FROM settings").fetchall()
+            }
+            for kind, fallback_tm in (("morning", "08:30"), ("evening", "20:30")):
+                en = existing_s.get(f"notify_{kind}_enabled", "0")
+                tm = existing_s.get(f"notify_{kind}_time", fallback_tm)
+                tgt = existing_s.get(f"notify_{kind}_target", "primary")
+                for who in ("primary", "partner"):
+                    if tgt in (who, "both"):
+                        conn.execute(
+                            "INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                            (f"notify_{who}_{kind}_enabled", en),
+                        )
+                        conn.execute(
+                            "INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                            (f"notify_{who}_{kind}_time", tm),
+                        )
+            conn.execute(
+                "INSERT INTO settings(key, value) VALUES ('notify_per_person_migrated', '1')"
             )
 
         # Migrate installs still on deprecated gemini-2.5-flash-lite default
