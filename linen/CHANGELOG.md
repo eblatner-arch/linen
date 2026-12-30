@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.9.4
+- Added a collapsible **`Pinned for tomorrow`** sub-section right inside **Today's Anchor** on the **Today** tab showing any tasks or chores pre-pinned for tomorrow (or later, labeled `Pre-pinned anchors`), with tap-to-edit and one-tap star unpinning.
+- Added an **`Anchor`** chip next to pre-pinned tasks inside the **Upcoming** tray on **Today**.
+
 ## 1.9.3
 - **Pin today / Pin tomorrow Anchors:** Replaced the single `Pin as Anchor` toggle in **Edit / New chore** (`ChoreModal`) and **Add to Linen** (`TaskInspector` for both **Task** and **Home chore**) with **`Pin today`** and **`Pin tomorrow`** buttons (plus **`Pre-pin for <date>`** when a later date is chosen).
   - Tapping **`Pin tomorrow`** moves the item off today's plate, keeps it out of tonight's **Evening Wind-Down** notification, and stages it to land in tomorrow's **Today's Anchor** and **Morning Check-In**.

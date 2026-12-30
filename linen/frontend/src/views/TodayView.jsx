@@ -21,6 +21,20 @@ function formatTotalTime(mins) {
   return m === 0 ? `~${h}h` : `~${h}h ${m}m`;
 }
 
+function addDaysIso(isoStr, days) {
+  if (!isoStr) return '';
+  const [y, m, d] = isoStr.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  dt.setDate(dt.getDate() + days);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+}
+
+function formatShortIso(isoStr) {
+  if (!isoStr) return '';
+  const [y, m, d] = isoStr.split('-').map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}
+
 function greetingForHour(hour) {
   if (hour < 12) return 'Good morning';
   if (hour < 17) return 'Good afternoon';
@@ -295,6 +309,7 @@ export default function TodayView({
   const [staleDismissed, setStaleDismissed] = useState(false);
   const [doneOpen, setDoneOpen] = useState(false);
   const [upcomingOpen, setUpcomingOpen] = useState(false);
+  const [tomorrowAnchorsOpen, setTomorrowAnchorsOpen] = useState(true);
 
   const primaryName = settings.primary_member_name || 'Me';
   const partnerName = settings.partner_member_name || 'Partner';
@@ -339,6 +354,8 @@ export default function TodayView({
     [data.tasks, todayStr, ownerFilter, energyFilter, essentialsOnly]
   );
 
+  const tomorrowStr = useMemo(() => addDaysIso(todayStr, 1), [todayStr]);
+
   const upcomingTasks = useMemo(
     () =>
       (data.tasks || [])
@@ -346,6 +363,31 @@ export default function TodayView({
         .sort((a, b) => (a.due_date || '').localeCompare(b.due_date || '')),
     [data.tasks, todayStr, ownerFilter]
   );
+
+  const futureAnchorItems = useMemo(() => {
+    const tasks = (data.tasks || [])
+      .filter(
+        (t) =>
+          t.status === 'today' &&
+          t.is_top3 &&
+          t.due_date &&
+          t.due_date > todayStr &&
+          matchesOwner(t)
+      )
+      .map((t) => ({ kind: 'task', item: t, date: t.due_date }));
+    const chores = (data.chores || [])
+      .filter(
+        (c) =>
+          c.is_top3 &&
+          c.next_due_date &&
+          c.next_due_date > todayStr &&
+          matchesOwner(c)
+      )
+      .map((c) => ({ kind: 'chore', item: c, date: c.next_due_date }));
+    return [...tasks, ...chores].sort((a, b) => a.date.localeCompare(b.date));
+  }, [data.tasks, data.chores, todayStr, ownerFilter]);
+
+  const hasTomorrowAnchor = futureAnchorItems.some((entry) => entry.date === tomorrowStr);
 
   const readyChoresAll = useMemo(
     () =>
@@ -697,6 +739,96 @@ export default function TodayView({
                   )}
                 </form>
               )}
+
+              {futureAnchorItems.length > 0 && (
+                <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid var(--hairline)' }}>
+                  <button
+                    type="button"
+                    onClick={() => setTomorrowAnchorsOpen((v) => !v)}
+                    style={{
+                      display: 'flex',
+                      width: '100%',
+                      background: 'transparent',
+                      border: 'none',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      padding: '2px 0',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <span
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 6,
+                        fontSize: 12.5,
+                        fontWeight: 600,
+                        color: 'var(--ink-soft)',
+                      }}
+                    >
+                      <Star size={12} fill="var(--accent)" color="var(--accent)" />
+                      {hasTomorrowAnchor ? 'Pinned for tomorrow' : 'Pre-pinned anchors'}{' '}
+                      <span className="num" style={{ color: 'var(--ink-muted)', fontWeight: 500 }}>
+                        ({futureAnchorItems.length})
+                      </span>
+                    </span>
+                    {tomorrowAnchorsOpen ? (
+                      <ChevronDown size={14} color="var(--ink-muted)" />
+                    ) : (
+                      <ChevronRight size={14} color="var(--ink-muted)" />
+                    )}
+                  </button>
+
+                  {tomorrowAnchorsOpen && (
+                    <div style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 2 }}>
+                      {futureAnchorItems.map(({ kind, item, date }) => (
+                        <div key={`future-${kind}-${item.id}`} className="task-row">
+                          <div className="task-row-main" style={{ alignItems: 'center' }}>
+                            <div
+                              className="task-content"
+                              onClick={() => (kind === 'chore' ? onEditChore(item) : onInspectTask(item))}
+                            >
+                              <div className="task-title">{item.title}</div>
+                              <div className="task-chips">
+                                {date !== tomorrowStr && (
+                                  <span className="chip chambray num">{formatShortIso(date)}</span>
+                                )}
+                                {kind === 'chore' && (
+                                  <span className="chip clay" style={{ gap: 4 }}>
+                                    <RefreshCw size={10} /> {item.room}
+                                  </span>
+                                )}
+                                {item.owner !== 'primary' && (
+                                  <span className={`chip ${ownerChipClass(item.owner)}`}>
+                                    {ownerLabel(item.owner, settings)}
+                                  </span>
+                                )}
+                                {item.est_minutes ? (
+                                  <span className="chip num">{item.est_minutes}m</span>
+                                ) : null}
+                              </div>
+                            </div>
+                            <div className="task-row-actions">
+                              <button
+                                type="button"
+                                className="icon-btn"
+                                style={{ width: 28, height: 28, color: 'var(--accent)' }}
+                                onClick={() =>
+                                  kind === 'chore' ? onToggleChoreTop3(item) : onToggleTop3(item)
+                                }
+                                title="Unpin from tomorrow"
+                                aria-label="Unpin from tomorrow"
+                              >
+                                <Star size={14} fill="currentColor" />
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </section>
 
@@ -855,6 +987,11 @@ export default function TodayView({
                             <div className="task-title">{t.title}</div>
                             <div className="task-chips">
                               <span className="chip chambray num">{t.due_date}</span>
+                              {t.is_top3 && (
+                                <span className="chip fig" style={{ gap: 4 }}>
+                                  <Star size={10} fill="currentColor" /> Anchor
+                                </span>
+                              )}
                               {t.recurrence_label && (
                                 <span className="chip" style={{ gap: 4 }}>
                                   <RefreshCw size={10} />
