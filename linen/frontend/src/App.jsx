@@ -1195,6 +1195,29 @@ export default function App() {
             await handleToggleTaskDone({ ...item, status: 'today' });
           }
         }}
+        onPushTomorrow={async (item) => {
+          try {
+            if (item.kind === 'chore') {
+              const baseStr = data.today;
+              const base = baseStr
+                ? (() => {
+                    const [y, m, d] = baseStr.split('-').map(Number);
+                    return new Date(y, m - 1, d);
+                  })()
+                : new Date();
+              base.setDate(base.getDate() + 1);
+              const tomorrowStr = `${base.getFullYear()}-${String(base.getMonth() + 1).padStart(2, '0')}-${String(base.getDate()).padStart(2, '0')}`;
+              await api.updateChore(item.id, { next_due_date: tomorrowStr, is_top3: false });
+              await refresh();
+              pushToast(`${item.title} — moved to tomorrow`);
+            } else {
+              await handlePushTomorrow(item.id);
+            }
+            await fetchPickOne(pickOne.excluded);
+          } catch (err) {
+            pushToast(err.message);
+          }
+        }}
       />
 
       {/* Toasts */}

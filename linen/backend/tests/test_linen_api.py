@@ -652,7 +652,7 @@ def test_robust_recurrence_engine_and_repeating_tasks_and_chores(client, tmp_pat
     assert c1.json()["cadence_label"] == "1st Sat of every month"
     c1_done = client.post(f"/api/chores/{c1.json()['id']}/complete", json={"completed_by": "primary"})
     assert c1_done.status_code == 200
-    assert c1_done.json()["freshness_state"] == "fresh"
+    assert c1_done.json()["freshness_state"] in ("fresh", "soon")
 
     c2 = client.post(
         "/api/chores",

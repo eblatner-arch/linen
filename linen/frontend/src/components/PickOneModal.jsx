@@ -1,5 +1,5 @@
 import React from 'react';
-import { Check, Focus, RefreshCw, Timer } from 'lucide-react';
+import { CalendarArrowUp, Check, Focus, RefreshCw, Timer } from 'lucide-react';
 import { SheetModal } from './SheetModal.jsx';
 
 const ENERGY_LABEL = {
@@ -17,6 +17,7 @@ export default function PickOneModal({
   onStartTimer,
   onFocusOneThing,
   onMarkDone,
+  onPushTomorrow,
 }) {
   return (
     <SheetModal open={open} onClose={onClose} title="Pick one for me" maxWidth={440}>
@@ -73,6 +74,16 @@ export default function PickOneModal({
                 <RefreshCw size={13} /> Another
               </button>
             </div>
+            {onPushTomorrow && (
+              <button
+                type="button"
+                className="btn btn-soft btn-sm"
+                style={{ width: '100%' }}
+                onClick={() => onPushTomorrow(item)}
+              >
+                <CalendarArrowUp size={14} /> Push to tomorrow
+              </button>
+            )}
           </div>
         </div>
       )}

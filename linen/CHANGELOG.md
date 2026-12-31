@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.9.6
+- Added a **`Push to tomorrow`** button to the **Pick one for me** spotlight sheet so you can defer either a task or a chore right from the random suggestion and automatically draw the next one.
+
 ## 1.9.5
 - Collapsed the **`Pinned for tomorrow`** tray inside **Today's Anchor** by default so tomorrow's plans stay tucked away until you tap to peek.
 
